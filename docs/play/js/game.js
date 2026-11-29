@@ -1008,7 +1008,7 @@ function tick(now){
  simulate(movementIntent(),keys.has('ShiftLeft')||keys.has('ShiftRight'),dt);
  for(const enemy of enemies)updateGoblin(dt,enemy);
  updateProjectiles(dt);
- advanceDistant(dt);updateView(dt);updateEnemyPlates();innCutaway(performance.now()/1000);squareAtmosphere();renderer.render(scene,camera);frame=requestAnimationFrame(tick);
+ advanceDistant(dt);advanceMarsh(dt);updateView(dt);updateEnemyPlates();innCutaway(performance.now()/1000);squareAtmosphere();renderer.render(scene,camera);frame=requestAnimationFrame(tick);
 }
 updateView(0);frame=requestAnimationFrame(tick);
 // Read-only diagnostics for live verification; no simulation depends on this view.
@@ -1352,3 +1352,37 @@ const reedMaterial=new THREE.MeshStandardMaterial({color:0x777e50,roughness:1});
 worldBatch(outdoor,new THREE.CylinderGeometry(.6,1,1,3),reedMaterial,bankReeds,'river reeds');
 worldBatch(outdoor,new THREE.SphereGeometry(1,6,4),new THREE.MeshStandardMaterial({color:0x85877b,roughness:1}),bankStones,'bank stones');
 export function riverReport(){return {bridge,ends:bridgeEnds,reedClusters:bankSites.length,reedInstances:bankReeds.length,bankError:Math.max(...bankSites.map(([x,y,z])=>Math.abs(y-terrainHeight(x,z)))),minReedRiverDistance:Math.min(...bankSites.map(([x,y,z])=>riverDistance(x,z))),minReedRoadDistance:Math.min(...bankSites.map(([x,y,z])=>pathDistance(x,z))),waterBarrier:'unchanged outside finite raised bridge support'};}
+
+const marshRoot=new THREE.Group();outdoor.add(marshRoot);
+const marshReeds=[],marshHummocks=[],marshMist=[],marshWet=[],marshSites=[];
+for(let i=0;i<180;i++){
+ const x=365+(i*71%170),z=370+(i*97%350),y=terrainHeight(x,z);
+ if(y<-.5||pathDistance(x,z)<10||detailBlocked(x,z))continue;
+ marshSites.push([x,y,z]);
+ for(let j=0;j<9;j++){const a=j*2.4,rx=x+Math.cos(a)*.7,rz=z+Math.sin(a)*.7,h=1.1+(i+j)%5*.17;marshReeds.push([rx,terrainHeight(rx,rz)+h/2,rz,.05,h,.05,0,Math.sin(a)*.12]);}
+ if(i%3===0)marshHummocks.push([x,y-.08,z,1.2+(i%4)*.3,.45,1.4,i]);
+ if(i%4===0)marshWet.push([x,y+.018,z,2.5,.018,1.7]);
+}
+for(let i=0;i<36;i++){const x=390+i*31%165,z=390+i*83%320;marshMist.push([x,terrainHeight(x,z)+.8,z,18,.85,14]);}
+worldBatch(marshRoot,new THREE.CylinderGeometry(.6,1,1,3),reedMaterial,marshReeds,'marsh reeds');
+worldBatch(marshRoot,new THREE.SphereGeometry(1,7,4),new THREE.MeshStandardMaterial({color:0x59684b,roughness:1}),marshHummocks,'moss hummocks');
+worldBatch(marshRoot,new THREE.SphereGeometry(1,8,4),new THREE.MeshBasicMaterial({color:0xb3c2b1,transparent:true,opacity:.075,depthWrite:false}),marshMist,'marsh haze');
+worldBatch(marshRoot,new THREE.SphereGeometry(1,8,4),new THREE.MeshStandardMaterial({color:0x57736a,transparent:true,opacity:.4,roughness:.45,depthWrite:false}),marshWet,'wet hollows');
+const marshLights=worldBatch(marshRoot,new THREE.SphereGeometry(.1,6,4),new THREE.MeshBasicMaterial({color:0xffd692,transparent:true,opacity:.52,depthWrite:false}),Array.from({length:5},(_,i)=>[610+i%2*12,.8,490+i*41,1,1,1]),'drifting lights');
+let marshTime=0;
+function advanceMarsh(dt){marshTime+=dt;const o=new THREE.Object3D();for(let i=0;i<5;i++){const x=610+i%2*12+Math.sin(marshTime*.065+i*2)*3,z=490+i*41+Math.cos(marshTime*.043+i)*4;o.position.set(x,.6+Math.sin(marshTime*.18+i)*.22,z);o.updateMatrix();marshLights.setMatrixAt(i,o.matrix);}marshLights.instanceMatrix.needsUpdate=true;}
+export function marshReport(){const m=new THREE.Matrix4(),v=new THREE.Vector3(),lights=[];for(let i=0;i<5;i++){marshLights.getMatrixAt(i,m);v.setFromMatrixPosition(m);lights.push({position:v.toArray(),terrain:terrainHeight(v.x,v.z),unreachable:terrainHeight(v.x,v.z)<-.65});}return {lights,hazeBounds:[390,554,390,709],hazeInstances:36,reedInstances:marshReeds.length,hummocks:marshHummocks.length,wetHollows:marshWet.length,anchorError:Math.max(...marshSites.map(([x,y,z])=>Math.abs(y-terrainHeight(x,z)))),audioAdded:false,interactive:false};}
+export function expeditionSmoke(){
+ const rows=[];let maxSupportError=0;
+ const place=(x,z)=>{inInn=false;inSquare=false;playerDead=false;jumpAirborne=false;jumpVelocity=0;actor.position.set(x,playerGround(x,z),z);};
+ const walk=(x,z,steps)=>{const v=new THREE.Vector3(x,0,z).normalize();for(let i=0;i<steps;i++){simulate(v,false,.04);if(!inInn)maxSupportError=Math.max(maxSupportError,Math.abs(actor.position.y-playerGround(actor.position.x,actor.position.z)));}};
+ const row=(stage,extra={})=>{squareAtmosphere();updateView(1);renderer.render(scene,camera);rows.push({stage,position:actor.position.toArray(),inside:inInn?interiorKind:false,drawCalls:renderer.info.render.calls,...extra});};
+ place(-447,20);walk(-1,0,18);row('chamber entry');walk(0,-1,45);row('chamber floor');walk(-1,0,90);row('chamber wall collision');walk(1,0,90);walk(0,1,70);row('chamber exit');
+ const [ax,az]=bridgePoint(-36);place(ax,az);walk(bridge.c,bridge.s,610);row('bridge west to east',{u:bridgeLocal(actor.position.x,actor.position.z)[0]});walk(-bridge.c,-bridge.s,610);row('bridge east to west',{u:bridgeLocal(actor.position.x,actor.position.z)[0]});
+ place(550,70);walk(1,0,900);const shore=actor.position.clone();walk(1,0,10);row('water barrier away from bridge',{blocked:actor.position.distanceTo(shore)===0,ground:terrainHeight(actor.position.x,actor.position.z)});
+ place(550,490);walk(1,0,900);const wet=actor.position.clone();walk(1,0,10);row('marsh light approach blocked',{blocked:actor.position.distanceTo(wet)===0,nearestLight:Math.hypot(actor.position.x-610,actor.position.z-490)});
+ const before=marshReport();advanceMarsh(30);const after=marshReport();
+ place(550,28);walk(1,0,700);const pierStop=actor.position.clone();walk(1,0,10);row('decorative pier water edge',{blocked:actor.position.distanceTo(pierStop)===0,deckY:1.1,ground:terrainHeight(actor.position.x,actor.position.z)});
+ const ray=new THREE.Raycaster(new THREE.Vector3(610,.6,480),new THREE.Vector3(0,0,1));
+ const result={rows,maxSupportError,coast:coastReport(),chamber:chamberReport(),river:riverReport(),marsh:after,lightsDrifted:JSON.stringify(before.lights)!==JSON.stringify(after.lights),lightRayHits:ray.intersectObject(marshLights,true).length,newMeshes:worldBuild.batches.length,newInstances:worldBuild.batches.reduce((n,b)=>n+b.instances,0)};console.info('EXPEDITION_SMOKE',JSON.stringify(result));return result;
+}
