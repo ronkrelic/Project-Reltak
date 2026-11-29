@@ -1000,7 +1000,7 @@ function updateView(dt){
 }
 let last=performance.now(),frame;
 function tick(now){
- const dt=Math.min(MAX_FRAME_DELTA,(now-last)/1000);last=now;
+ const clockDelta=Math.max(0,(now-last)/1000),dt=Math.min(MAX_FRAME_DELTA,clockDelta);last=now;
  HUD.setPlayerPosition(actor.position.x,actor.position.z,enemies.map(e=>({x:e.group.position.x,z:e.group.position.z,alive:e.alive})));
  if(attackCooldown>0)attackCooldown-=dt;
  if(playerStagger>0)playerStagger-=dt;
@@ -1010,7 +1010,7 @@ function tick(now){
  simulate(movementIntent(),keys.has('ShiftLeft')||keys.has('ShiftRight'),dt);
  for(const enemy of enemies)updateGoblin(dt,enemy);
  updateProjectiles(dt);
- if(!resting)worldSeconds=(worldSeconds+dt)%DAY_SECONDS;restPrompt.hidden=!canRest();advanceDistant(dt);advanceMarsh(dt);advanceClouds(dt);advanceWildlife(dt);advanceAmbience(dt);updateView(dt);updateEnemyPlates();innCutaway(performance.now()/1000);squareAtmosphere();renderer.render(scene,camera);frame=requestAnimationFrame(tick);
+ if(!resting)worldSeconds=(worldSeconds+clockDelta)%DAY_SECONDS;restPrompt.hidden=!canRest();advanceDistant(dt);advanceMarsh(dt);advanceClouds(dt);advanceWildlife(dt);advanceAmbience(dt);updateView(dt);updateEnemyPlates();innCutaway(performance.now()/1000);squareAtmosphere();renderer.render(scene,camera);frame=requestAnimationFrame(tick);
 }
 updateView(0);frame=requestAnimationFrame(tick);
 // Read-only diagnostics for live verification; no simulation depends on this view.
@@ -1510,7 +1510,7 @@ function cycleBlend(a,b,t){return cycleA.setHex(a).lerp(cycleB.setHex(b),t);}
 function cycleState(){const t=worldSeconds%DAY_SECONDS;let i=0;while(i<daylightKeys.length-2&&t>=daylightKeys[i+1][0])i++;const a=daylightKeys[i],b=daylightKeys[i+1],f=smooth((t-a[0])/(b[0]-a[0]));return {t,a,b,f,night:1-smooth((t-275)/100)* (1-smooth((t-875)/175))};}
 function applyDaylight(){
  const {t,a,b,f,night}=cycleState(),mix=i=>a[i]+(b[i]-a[i])*f;
- if(!inInn){scene.background.copy(cycleBlend(a[1],b[1],f));scene.fog.color.copy(cycleBlend(a[2],b[2],f));scene.fog.near=mix(7);scene.fog.far=mix(8);}
+ if(!inInn){scene.background.copy(cycleBlend(a[1],b[1],f));scene.fog.color.copy(cycleBlend(a[2],b[2],f));scene.fog.near=mix(6);scene.fog.far=mix(7);}
  worldHemisphere.intensity=inInn?1.4:mix(3);worldHemisphere.color.setHex(inInn?0xb9d2ff:0xb9d2ff).lerp(cycleB.setHex(0x738bbb),inInn?0:night*.65);
  morning.intensity=mix(4);morning.color.copy(cycleBlend(a[5],b[5],f));
  const arc=(t-300)/700*Math.PI;morning.position.set(80-500*Math.cos(arc),Math.max(12,500*Math.sin(arc)),-200);morning.target.position.set(80,0,0);
