@@ -1008,7 +1008,7 @@ function tick(now){
  simulate(movementIntent(),keys.has('ShiftLeft')||keys.has('ShiftRight'),dt);
  for(const enemy of enemies)updateGoblin(dt,enemy);
  updateProjectiles(dt);
- advanceDistant(dt);advanceMarsh(dt);advanceClouds(dt);updateView(dt);updateEnemyPlates();innCutaway(performance.now()/1000);squareAtmosphere();renderer.render(scene,camera);frame=requestAnimationFrame(tick);
+ advanceDistant(dt);advanceMarsh(dt);advanceClouds(dt);advanceWildlife(dt);updateView(dt);updateEnemyPlates();innCutaway(performance.now()/1000);squareAtmosphere();renderer.render(scene,camera);frame=requestAnimationFrame(tick);
 }
 updateView(0);frame=requestAnimationFrame(tick);
 // Read-only diagnostics for live verification; no simulation depends on this view.
@@ -1406,3 +1406,42 @@ const cloudSkin=new THREE.Mesh(terrainGeo,cloudMaterial);cloudSkin.raycast=()=>{
 function advanceClouds(dt){cloudUniforms.time.value=(cloudUniforms.time.value+dt)%22500;}
 export function weatherReport(){return {seconds:cloudUniforms.time.value,wind:[.72,.28],period:900,maximumOpacity:.16,sharedTerrain:cloudSkin.geometry===terrainGeo,interiorHidden:inInn&&!outdoor.visible,renderables:1,instances:0};}
 export function environmentSamples(){const saved={p:actor.position.clone(),inside:inInn,kind:interiorKind};const rows=[];for(const [stage,x,z,kind] of [['inn',-43.2,-6.5,'inn'],['chamber',120,4,'ruin'],['bridge',163,-140],['harbor',550,28],['marsh approach',550,490],['south road',80,160],['clearing',80,320]]){inInn=!!kind;if(kind)interiorKind=kind;actor.position.set(x,kind?0:playerGround(x,z),z);squareAtmosphere();updateView(1);renderer.render(scene,camera);rows.push({stage,position:actor.position.toArray(),calls:renderer.info.render.calls,triangles:renderer.info.render.triangles});}actor.position.copy(saved.p);inInn=saved.inside;interiorKind=saved.kind;squareAtmosphere();return rows;}
+
+// Wildlife owns neither combat records nor collision volumes; all pieces reject rays.
+const wildlifeRoot=new THREE.Group();outdoor.add(wildlifeRoot);
+const deerMaterial=new THREE.MeshStandardMaterial({color:0x94765a,roughness:1});
+const deerParts=[];
+function wildlifeBatch(geometry,material,count){const m=new THREE.InstancedMesh(geometry,material,count);m.raycast=()=>{};m.frustumCulled=false;wildlifeRoot.add(m);return m;}
+const deerMesh=wildlifeBatch(new THREE.BoxGeometry(1,1,1),deerMaterial,6*11);
+const antlerMesh=wildlifeBatch(new THREE.CylinderGeometry(.025,.04,1,4),new THREE.MeshStandardMaterial({color:0xc4b18b,roughness:1}),3*6);
+const birdMesh=wildlifeBatch(new THREE.ConeGeometry(1,1,3),new THREE.MeshStandardMaterial({color:0x535f5a,roughness:1}),18*3);
+const herd=Array.from({length:6},(_,i)=>({x:i<3?35-i*17:124+(i-3)*18,z:292+i*13,yaw:i,phase:i*1.7,scared:0,moved:0}));
+let wildlifeTime=0;
+const wildlifeStats={roadViolations:0,townViolations:0,birdClearance:Infinity};
+const wildlifePose=new THREE.Object3D(),wildlifeRootPose=new THREE.Object3D();
+function wildPart(mesh,index,x,y,z,sx,sy,sz,rx=0,rz=0){wildlifePose.position.set(x,y,z);wildlifePose.scale.set(sx,sy,sz);wildlifePose.rotation.set(rx,0,rz);wildlifePose.updateMatrix();mesh.setMatrixAt(index,new THREE.Matrix4().multiplyMatrices(wildlifeRootPose.matrix,wildlifePose.matrix));}
+function deerAllowed(x,z){return x>-170&&x<270&&z>245&&z<550&&townDistance(x,z)>120&&pathDistance(x,z)>10&&terrainHeight(x,z)>1&&riverDistance(x,z)>32;}
+function advanceWildlife(dt){wildlifeTime+=dt;let antler=0;
+ for(let i=0;i<herd.length;i++){const d=herd[i],distance=inInn?Infinity:Math.hypot(d.x-actor.position.x,d.z-actor.position.z);if(distance<18)d.scared=6;else d.scared=Math.max(0,d.scared-dt);
+ const fleeing=d.scared>0,grazing=!fleeing&&Math.sin(wildlifeTime*.22+d.phase)>.12;
+ if(fleeing&&distance<25)d.yaw=Math.atan2(d.x-actor.position.x,d.z-actor.position.z);else d.yaw+=Math.sin(wildlifeTime*.13+d.phase)*dt*.23;
+ const speed=grazing?0:fleeing?4.2:.65,nx=d.x+Math.sin(d.yaw)*speed*dt,nz=d.z+Math.cos(d.yaw)*speed*dt;
+ if(deerAllowed(nx,nz)){d.moved+=Math.hypot(nx-d.x,nz-d.z);d.x=nx;d.z=nz;}else d.yaw+=Math.PI*.65;
+ if(pathDistance(d.x,d.z)<=10)wildlifeStats.roadViolations++;if(townDistance(d.x,d.z)<=120)wildlifeStats.townViolations++;
+ wildlifeRootPose.position.set(d.x,terrainHeight(d.x,d.z),d.z);wildlifeRootPose.rotation.set(0,d.yaw,0);wildlifeRootPose.updateMatrix();let k=i*11;
+ wildPart(deerMesh,k++,0,1.1,0,.65,.72,1.35);wildPart(deerMesh,k++,0,grazing?.85:1.55,.72,.30,.8,.30,grazing?1.0:.3);wildPart(deerMesh,k++,0,grazing?.55:1.94,grazing?1.12:.95,.35,.34,.55);
+ for(const x of [-.22,.22])for(const z of [-.48,.48])wildPart(deerMesh,k++,x,.42,z,.12,.84,.13,Math.sin(wildlifeTime*(fleeing?12:5)+z*4+x*5)* (speed? .35:0));
+ for(const x of [-.2,.2])wildPart(deerMesh,k++,x,grazing?.72:2.19,grazing?1.12:.91,.13,.26,.17);
+ wildPart(deerMesh,k++,0,1.22,-.77,.16,.18,.32,.4);wildPart(deerMesh,k++,0,grazing?.48:1.91,grazing?1.38:1.22,.22,.17,.15);
+ if(i%2===0)for(const x of [-.18,.18])for(let b=0;b<3;b++)wildPart(antlerMesh,antler++,x*(1+b*.5),grazing?1.0+b*.07:2.33+b*.07,grazing?1.05:.88,.7,.45,.7,.3,x*2+b*.35);
+ }
+ for(let i=0;i<18;i++){const flock=Math.floor(i/6),phase=wildlifeTime*.065+flock*2.1+(i%6)*.035,x=40+flock*45+Math.cos(phase)*(120-flock*20),z=270-flock*65+Math.sin(phase)*100;
+ const hidden=Math.sin(wildlifeTime*.018+flock)> .96,y=terrainHeight(x,z)+32+Math.sin(phase*2)*6;
+ wildlifeRootPose.position.set(x,y,z);wildlifeRootPose.rotation.set(0,-phase,0);wildlifeRootPose.updateMatrix();const size=hidden?0:1;
+ wildPart(birdMesh,i*3,0,0,0,.16*size,.55*size,.18*size,Math.PI/2);for(let j=0;j<2;j++)wildPart(birdMesh,i*3+j+1,(j?1:-1)*.4,Math.sin(wildlifeTime*7+i)*.15,0,.65*size,.08*size,.3*size,0,(j?1:-1)*Math.sin(wildlifeTime*7+i)*.4);
+ wildlifeStats.birdClearance=Math.min(wildlifeStats.birdClearance,y-terrainHeight(x,z));
+ }
+ for(const m of [deerMesh,antlerMesh,birdMesh])m.instanceMatrix.needsUpdate=true;
+}
+advanceWildlife(0);
+export function wildlifeReport(){return {herd:herd.map(d=>({...d,ground:terrainHeight(d.x,d.z),roadDistance:pathDistance(d.x,d.z),townDistance:townDistance(d.x,d.z)})),birds:18,flocks:3,fleeRadius:18,calmSeconds:6,stats:{...wildlifeStats},renderables:3,instances:138,rayHits:new THREE.Raycaster(new THREE.Vector3(0,100,0),new THREE.Vector3(0,-1,0)).intersectObject(wildlifeRoot,true).length};}
