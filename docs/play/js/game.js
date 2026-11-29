@@ -15,7 +15,7 @@ log('SESSION','RELTAK session log active. Press L in game to save it.');
 
 // Simulation owns world-space movement. Only the input adapter knows view yaw.
 const TOWN_SAFE_RADIUS=40, RESPAWN_SECONDS=30, JUMP_GRAVITY=12, JUMP_SPEED=Math.sqrt(24);
-const NEAR_SPAWNS=[{x:65,z:70},{x:105,z:100},{x:48,z:132},{x:114,z:142},{x:150,z:40},{x:-5,z:42}];
+const NEAR_SPAWNS=[{x:72,z:70},{x:105,z:100},{x:48,z:132},{x:114,z:142},{x:150,z:40},{x:-5,z:42}];
 const townDistance=(x,z)=>Math.hypot(x-80,z);
 let jumpVelocity=0,jumpAirborne=false;
 function startJump(){if(!model||inInn||playerDead||jumpAirborne)return; jumpVelocity=JUMP_SPEED;jumpAirborne=true;}
@@ -946,7 +946,7 @@ export function gameplaySmoke(){
  row('sanctuary',{minEnemyRadius,safeAggro});
  const respawns=[];
  for(const e of [enemies[2],enemies[0]]){place(e.home.x+1,e.home.z);updateGoblin(0,e);const aggro=e.aggro;killGoblin(e);updateGoblin(RESPAWN_SECONDS-.01,e);const deadBefore=!e.alive;updateGoblin(.02,e);respawns.push({home:e.home,aggro,deadBefore,alive:e.alive,hp:e.hp,position:e.group.position.toArray()});}
- let x=100;while(x<500&&terrainHeight(x,20)>-.65)x+=.1;place(x-.15,20);const waterStart=actor.position.x;startJump();for(let i=0;i<30;i++)simulate(new THREE.Vector3(1,0,0),true,.05);row('water jump',{startX:waterStart,blockedAt:x,dry:terrainHeight(actor.position.x,actor.position.z)>-.65});
+ let x=100;while(x<850&&terrainHeight(x,20)>-.65)x+=.1;place(x-.15,20);const waterStart=actor.position.x;startJump();for(let i=0;i<30;i++)simulate(new THREE.Vector3(1,0,0),true,.05);row('water jump',{startX:waterStart,blockedAt:x,dry:terrainHeight(actor.position.x,actor.position.z)>-.65});
  const road=[];place(80,45);for(let i=0;i<30;i++){simulate(new THREE.Vector3(0,0,1),true,.05);road.push(actor.position.toArray());}
  const spawns=enemies.map(e=>({...e.home,height:terrainHeight(e.home.x,e.home.z),distance:townDistance(e.home.x,e.home.z),roadDistance:pathDistance(e.home.x,e.home.z)}));
  const report={ready:true,jump,firstAggroDistance:first,minEnemyRadius,safeAggro,respawns,spawns,road,rows,acceleratedRespawnSeconds:RESPAWN_SECONDS};console.info('GAMEPLAY_SMOKE',JSON.stringify(report));return report;
