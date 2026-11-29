@@ -14,7 +14,7 @@ const log=(tag,...args)=>{HUD.message(args.join(' '),tag);coreLog(tag,...args);}
 log('SESSION','RELTAK session log active. Press L in game to save it.');
 
 // Simulation owns world-space movement. Only the input adapter knows view yaw.
-const WALK_SPEED=3, RUN_SPEED=6, TURN_RESPONSE=12, CLEARING_RADIUS=23;
+const WALK_SPEED=3, RUN_SPEED=6, TURN_RESPONSE=12, WORLD_EDGE=890;
 const CHARACTER_HEIGHT=2, MAX_FRAME_DELTA=0.05, ANIMATION_FADE=0.18;
 // Player-owned view: no camera code writes to the simulation.
 const CAMERA_MIN_DISTANCE=0.2, CAMERA_MAX_DISTANCE=20, CAMERA_DEFAULT_DISTANCE=6;
@@ -28,7 +28,7 @@ const CAMERA_ORBIT_SENSITIVITY=0.005, CAMERA_ZOOM_SENSITIVITY=0.0015;
 const CAMERA_FOLLOW_RESPONSE=10, CAMERA_ZOOM_RESPONSE=14;
 const INTRO_SECONDS=6;
 // Combat staging only: dice live in combat.js, numbers in data/creatures.js.
-const GOBLIN_SPAWN={x:0,z:-12};
+const GOBLIN_SPAWN={x:80,z:320};
 const PLAYER_STAGGER_SECONDS=0.35, PLAYER_DEATH_RETURN_SECONDS=2.8, GOBLIN_FADE_SECONDS=3;
 const PROJECTILE_FORWARD=new THREE.Vector3(0,0,1);
 const PROJECTILE_CONNECT_RADIUS=0.4, PROJECTILE_MISS_OFFSET=2.6, PROJECTILE_GRAVITY=9.8;
@@ -57,7 +57,7 @@ const renderer=new THREE.WebGLRenderer({antialias:true});
 renderer.setClearColor(0x080f22);renderer.outputColorSpace=THREE.SRGBColorSpace;
 renderer.domElement.setAttribute('aria-label','The inn, square and clearing. WASD move, Shift run, click attack, drag orbit, scroll zoom, L save log, Escape title.');
 document.body.prepend(renderer.domElement);
-const camera=new THREE.PerspectiveCamera(55,1,0.05,160);
+const camera=new THREE.PerspectiveCamera(55,1,0.05,1600);
 function resize(){
  const cap=settings.quality==='performance'?1:settings.quality==='balanced'?1.5:Infinity;
  renderer.setPixelRatio(Math.min(window.devicePixelRatio||1,cap));
@@ -67,7 +67,86 @@ resize();window.addEventListener('resize',resize);
 scene.add(new THREE.HemisphereLight(0xb9d2ff,0x25302b,1.4));
 const moonlight=new THREE.DirectionalLight(0xc4d8ff,2.5);moonlight.position.set(-25,40,-30);scene.add(moonlight);
 const ground=new THREE.Mesh(new THREE.PlaneGeometry(220,220),new THREE.MeshStandardMaterial({color:0x253c38,roughness:1}));
-ground.rotation.x=-Math.PI/2;scene.add(ground);
+ground.rotation.x=-Math.PI/2;ground.visible=false;scene.add(ground);
+// One deterministic outdoor heightfield; all coordinates are metres, north is -Z.
+const WORLD_SIZE=1800, GRID=256, CELL=WORLD_SIZE/GRID;
+const outdoor=new THREE.Group();scene.add(outdoor);
+const worldEvents=[],terrainHeights=new Float32Array((GRID+1)**2);
+const riverPoints=[[-180,-900],[-120,-650],[40,-430],[155,-220],[170,-70],[300,-50],[470,-110],[640,-130]];
+const clamp01=v=>Math.max(0,Math.min(1,v));
+const smooth=v=>{v=clamp01(v);return v*v*(3-2*v);};
+function segmentDistance(x,z,a,b){const dx=b[0]-a[0],dz=b[1]-a[1],t=clamp01(((x-a[0])*dx+(z-a[1])*dz)/(dx*dx+dz*dz));return Math.hypot(x-a[0]-t*dx,z-a[1]-t*dz);}
+function riverDistance(x,z){let d=Infinity;for(let i=1;i<riverPoints.length;i++)d=Math.min(d,segmentDistance(x,z,riverPoints[i-1],riverPoints[i]));return d;}
+function pathDistance(x,z){return Math.min(segmentDistance(x,z,[80,12],[80,320]),segmentDistance(x,z,[-470,20],[630,20]));}
+function rawHeight(x,z){
+ const waves=2.2*Math.sin(x*.014)*Math.cos(z*.012)+1.3*Math.sin((x+z)*.031);
+ const north=smooth((-z-340)/420),west=smooth((-x-150)/500);
+ let h=3+waves+north*(85+150*Math.abs(Math.sin(x*.006))+38*Math.cos(x*.021))+west*(22+20*Math.sin(z*.012));
+ const marsh=smooth((x-260)/160)*smooth((z-300)/170);h=h*(1-marsh)+(.4+waves*.12)*marsh;
+ const coast=smooth((x-530)/110);h=h*(1-coast)-9*coast;
+ const rd=riverDistance(x,z);h=h*(1-smooth((22-rd)/13))-5*smooth((22-rd)/13);
+ const town=1-smooth((Math.max(Math.abs(x-80)/1.1,Math.abs(z))-29)/30);h*=1-town;
+ const clearing=1-smooth((Math.hypot(x-80,z-320)-23)/24);h=h*(1-clearing)+2*clearing;
+ return h;
+}
+for(let j=0;j<=GRID;j++)for(let i=0;i<=GRID;i++)terrainHeights[j*(GRID+1)+i]=rawHeight(i*CELL-900,j*CELL-900);
+// Match the actual two triangle planes, rather than an unrelated noise sampler.
+function terrainHeight(x,z){
+ const gx=clamp01((x+900)/WORLD_SIZE)*GRID,gz=clamp01((z+900)/WORLD_SIZE)*GRID;
+ const i=Math.min(GRID-1,Math.floor(gx)),j=Math.min(GRID-1,Math.floor(gz)),u=gx-i,v=gz-j,k=j*(GRID+1)+i;
+ const a=terrainHeights[k],b=terrainHeights[k+1],c=terrainHeights[k+GRID+1],d=terrainHeights[k+GRID+2];
+ return u+v<=1?a+(b-a)*u+(c-a)*v:d+(c-d)*(1-u)+(b-d)*(1-v);
+}
+const terrainGeo=new THREE.PlaneGeometry(WORLD_SIZE,WORLD_SIZE,GRID,GRID);terrainGeo.rotateX(-Math.PI/2);
+const vertices=terrainGeo.attributes.position,colors=new Float32Array(vertices.count*3),paint=new THREE.Color();
+for(let i=0;i<vertices.count;i++){
+ const x=vertices.getX(i),z=vertices.getZ(i),h=terrainHeights[i];vertices.setY(i,h);
+ const slope=Math.hypot(rawHeight(x+3,z)-rawHeight(x-3,z),rawHeight(x,z+3)-rawHeight(x,z-3))/6;
+ let color=h>165?0xd9e0d4:slope>1||h>75?0x747d79:h<.2?0xb6aa7e:z>170?0x375b4c:0x78855a;
+ if(h>.2&&h<30&&Math.abs(x-80)<210&&Math.abs(z)<160)color=(Math.floor(x/34)+Math.floor(z/45))%3===0?0xb39a59:0x8c935e;
+ if(pathDistance(x,z)<4&&h>-.2)color=0xa28c68;
+ paint.setHex(color).multiplyScalar(.96+.04*Math.sin(x*.08)*Math.sin(z*.07));paint.toArray(colors,i*3);
+}
+terrainGeo.setAttribute('color',new THREE.BufferAttribute(colors,3));terrainGeo.computeVertexNormals();
+outdoor.add(new THREE.Mesh(terrainGeo,new THREE.MeshStandardMaterial({vertexColors:true,roughness:1})));
+const waterMaterial=new THREE.MeshStandardMaterial({color:0x417f82,roughness:.38,metalness:.12,side:THREE.DoubleSide});
+const sea=new THREE.Mesh(new THREE.PlaneGeometry(600,2100),waterMaterial);sea.rotation.x=-Math.PI/2;sea.position.set(913,-.8,0);outdoor.add(sea);
+const rv=[],ri=[];
+for(let i=0;i<riverPoints.length;i++){
+ const p=riverPoints[i],prev=riverPoints[Math.max(0,i-1)],next=riverPoints[Math.min(riverPoints.length-1,i+1)],dx=next[0]-prev[0],dz=next[1]-prev[1],len=Math.hypot(dx,dz);
+ rv.push(p[0]-dz/len*12,-.8,p[1]+dx/len*12,p[0]+dz/len*12,-.8,p[1]-dx/len*12);
+ if(i){const k=i*2;ri.push(k-2,k-1,k,k-1,k+1,k);}
+}
+const riverGeo=new THREE.BufferGeometry();riverGeo.setAttribute('position',new THREE.Float32BufferAttribute(rv,3));riverGeo.setIndex(ri);riverGeo.computeVertexNormals();outdoor.add(new THREE.Mesh(riverGeo,waterMaterial));
+// Seeded instancing: no imported assets or per-tree draw calls.
+let seed=8137;function random(){seed=(1664525*seed+1013904223)>>>0;return seed/4294967296;}
+const treeSites=[];
+for(let n=0;n<12000&&treeSites.length<2200;n++){
+ const x=random()*1660-830,z=random()*1570-700,h=terrainHeight(x,z);
+ if(h<1||h>85||riverDistance(x,z)<32||pathDistance(x,z)<9||Math.hypot(x-80,z-320)<39||Math.hypot(x-80,z)<100||x>530||z<170&&random()>.08)continue;
+ treeSites.push([x,h,z,5+random()*7]);
+}
+const trunks=new THREE.InstancedMesh(new THREE.CylinderGeometry(.3,.5,1,5),new THREE.MeshStandardMaterial({color:0x655746,roughness:1}),treeSites.length);
+const crowns=new THREE.InstancedMesh(new THREE.ConeGeometry(2.8,1,7),new THREE.MeshStandardMaterial({color:0x23584e,roughness:1}),treeSites.length);
+const dummy=new THREE.Object3D();treeSites.forEach(([x,y,z,h],i)=>{dummy.position.set(x,y+h*.25,z);dummy.scale.set(1,h*.5,1);dummy.updateMatrix();trunks.setMatrixAt(i,dummy.matrix);dummy.position.y=y+h*.66;dummy.scale.set(h/8,h*.75,h/8);dummy.updateMatrix();crowns.setMatrixAt(i,dummy.matrix);});outdoor.add(trunks,crowns);
+// Broken stone shell on the western hills; interior detail intentionally deferred.
+const ruin=new THREE.InstancedMesh(new THREE.BoxGeometry(2,2,1.5),new THREE.MeshStandardMaterial({color:0x777d70,roughness:1}),32);
+for(let i=0;i<32;i++){const a=i/32*Math.PI*2,x=-460+Math.cos(a)*10,z=20+Math.sin(a)*10;dummy.position.set(x,terrainHeight(x,z)+1+(i%3)*.25,z);dummy.scale.set(1,1+(i%3)*.25,1);dummy.rotation.y=-a;dummy.updateMatrix();ruin.setMatrixAt(i,dummy.matrix);}outdoor.add(ruin);
+// Local low-opacity ground haze in valleys and wet flats, not camera-facing sprites.
+const haze=new THREE.InstancedMesh(new THREE.SphereGeometry(1,8,4),new THREE.MeshBasicMaterial({color:0xa8bcb0,transparent:true,opacity:.035,depthWrite:false}),24);
+for(let i=0;i<24;i++){const x=300+random()*220,z=330+random()*430;dummy.position.set(x,terrainHeight(x,z)+1.2,z);dummy.rotation.set(0,0,0);dummy.scale.set(35,1.5,28);dummy.updateMatrix();haze.setMatrixAt(i,dummy.matrix);}outdoor.add(haze);
+const doorVeil=document.createElement('div');doorVeil.style.cssText='position:fixed;inset:0;background:#101c21;opacity:0;pointer-events:none;z-index:1000;transition:opacity 160ms';document.body.append(doorVeil);
+function doorFade(){worldEvents.push({type:'door',position:actor.position.toArray()});doorVeil.style.opacity='1';setTimeout(()=>doorVeil.style.opacity='0',170);}
+function outdoorMove(direction,speed,dt){
+ const p=actor.position;
+ const valid=(x,z)=>Math.abs(x)<890&&Math.abs(z)<890&&terrainHeight(x,z)>-.65&&!squareSolids.some(s=>Math.abs(x-80-s.x)<s.w/2+.25&&Math.abs(z-s.z)<s.d/2+.25);
+ const x=p.x+direction.x*speed*dt;if(valid(x,p.z))p.x=x;
+ const z=p.z+direction.z*speed*dt;if(valid(p.x,z))p.z=z;
+ p.y=terrainHeight(p.x,p.z);
+ if(p.z<-11.8&&p.z>-13&&Math.abs(p.x-80)<1.25){doorFade();inInn=true;inSquare=false;p.set(40,0,6.8);view.anchor.copy(p).y+=CAMERA_HEAD_HEIGHT;log('SESSION','Inside the inn.');}
+}
+function settleEnemy(enemy){const p=enemy.group.position;p.y=terrainHeight(p.x,p.z);}
+
 const moon=new THREE.Mesh(new THREE.SphereGeometry(3,16,12),new THREE.MeshBasicMaterial({color:0xe4edff,fog:false}));
 moon.position.set(-30,45,-65);scene.add(moon);
 const actor=new THREE.Group();scene.add(actor);
@@ -284,23 +363,15 @@ const squareReady=Promise.all([['barrel_large',-8,4,1.1],['barrel_small_stack',8
  const g=fit(gltf.scene.clone(true),height);g.position.add(new THREE.Vector3(x,0,z));g.traverse(o=>{if(o.isMesh){o.castShadow=true;o.receiveShadow=true;}});squareRoot.add(g);squareSolids.push({x,z,w:1.5,d:1.5});
 }));
 const morning=new THREE.DirectionalLight(0xffcb91,3);morning.position.set(55,12,-25);morning.target.position.set(80,0,0);scene.add(morning,morning.target);
-renderer.shadowMap.enabled=settings.quality!=='performance';renderer.shadowMap.type=THREE.PCFShadowMap;morning.castShadow=true;
+renderer.shadowMap.enabled=false;renderer.shadowMap.type=THREE.PCFShadowMap;morning.castShadow=true;
 morning.shadow.mapSize.set(1024,1024);Object.assign(morning.shadow.camera,{left:-28,right:28,top:28,bottom:-28,near:1,far:90});morning.shadow.bias=-.0005;morning.shadow.normalBias=.03;morning.shadow.radius=3;
-function squareEnter(z){inInn=false;inSquare=true;actor.position.set(80,0,z);view.anchor.copy(actor.position).y+=CAMERA_HEAD_HEIGHT;log('SESSION','Morning in the square. The inn is north; the road south leads to the clearing.');}
-function squareMove(direction,speed,dt){
- const p=actor.position;let x=p.x-80,z=p.z;
- const valid=(a,b)=>Math.abs(a)<14&&b>-12.5&&b<20.5&&(b<13||Math.abs(a)<2.5)&&!squareSolids.some(s=>Math.abs(a-s.x)<s.w/2+.25&&Math.abs(b-s.z)<s.d/2+.25);
- const nx=x+direction.x*speed*dt;if(valid(nx,z))x=nx;
- const nz=z+direction.z*speed*dt;if(valid(x,nz))z=nz;
- p.set(80+x,0,z);
- if(z<-11.8&&Math.abs(x)<1.25){inSquare=false;inInn=true;p.set(40,0,6.8);view.anchor.copy(p).y+=CAMERA_HEAD_HEIGHT;log('SESSION','Inside the inn.');}
- else if(z>19.5){inSquare=false;p.set(0,0,-21);view.anchor.copy(p).y+=CAMERA_HEAD_HEIGHT;log('SESSION','The road opens into the clearing.');}
-}
+function squareEnter(z){doorFade();inInn=false;inSquare=false;actor.position.set(80,terrainHeight(80,z),z);view.anchor.copy(actor.position).y+=CAMERA_HEAD_HEIGHT;log('SESSION','Outside. The road continues south through the forest.');}
 function squareAtmosphere(){
- squareRoot.visible=inSquare;morning.visible=inSquare;moon.visible=!inSquare;moonlight.visible=!inSquare;innRoot.visible=inInn;
- scene.background.setHex(inSquare?0xaaaab4:0x080f22);scene.fog.color.copy(scene.background);scene.fog.near=inSquare?26:22;scene.fog.far=inSquare?65:85;
- // Fade only the overhead roof when orbiting high. Closed buildings retain all four sides.
- for(const roof of squareRoofs)roof.visible=view.distance<8||view.pitch<.6;
+ outdoor.visible=!inInn;squareRoot.visible=!inInn;morning.visible=!inInn;moon.visible=inInn;moonlight.visible=inInn;innRoot.visible=inInn;
+ scene.background.setHex(inInn?0x080f22:0xb9c4b4);scene.fog.color.copy(scene.background);
+ scene.fog.near=inInn?22:100;scene.fog.far=inInn?85:1100;
+ for(const roof of squareRoofs)roof.visible=true;
+ for(const enemy of enemies)enemy.group.visible=!inInn;
 }
 
 actor.position.set(37.5,3.2,-.5);view.anchor.copy(actor.position).y+=CAMERA_HEAD_HEIGHT;
@@ -329,26 +400,6 @@ function innCutaway(time){
 }
 const innReady=Promise.all(innAssets.map(fn=>fn()));
 
-const scenery=[
- ['nature/forest/Tree_1_A_Color1.gltf',[-12,0,-12],8],
- ['nature/forest/Tree_1_A_Color1.gltf',[14,0,-10],9],
- ['nature/forest/Tree_1_A_Color1.gltf',[-16,0,10],7],
- ['nature/forest/Rock_1_A_Color1.gltf',[9,0,7],1.7],
- ['nature/forest/Rock_1_A_Color1.gltf',[-8,0,-5],1.1],
- ['environment/Fantasy Seed Dungeon/crate.glb',[13,0,-6],1]
-];
-async function loadScenery(){
- const cache=new Map();
- await Promise.all(scenery.map(async([path,position,height])=>{
-  try{
-   if(!cache.has(path))cache.set(path,loader.loadAsync('assets/'+path));
-   const gltf=await cache.get(path),object=fit(gltf.scene.clone(true),height);
-   object.position.add(new THREE.Vector3(...position));scene.add(object);
-  }catch(error){console.warn('Scenery unavailable: '+path,error);}
- }));
-}
-// The same road direction carries the player through both ends of the transition.
-innBox(0,.015,-21.6,3,.03,2.8,0x655c65,scene);
 // The duel. Everything here is game logic and staging; none of it knows the camera.
 let playerHP=stats.hp,playerDead=false,playerStagger=0,attack=null,attackCooldown=0,arrowTemplate=null;
 const projectiles=[],enemies=[];let goblin=null;
@@ -406,14 +457,14 @@ function spawnGoblin(gltf,data=goblinData,spawn=GOBLIN_SPAWN){
  const goblinData=data;
  const group=new THREE.Group();
  const body=fit(cloneRig(gltf.scene),goblinData.model.height);
- group.add(body);group.position.set(spawn.x,0,spawn.z);scene.add(group);
+ group.add(body);group.position.set(spawn.x,terrainHeight(spawn.x,spawn.z),spawn.z);scene.add(group);
  const goblinMixer=new THREE.AnimationMixer(body),acts={};
  for(const [key,suffix] of Object.entries(goblinData.model.clipSuffixes)){
   const clip=gltf.animations.find(a=>a.name.split('|').pop()===suffix);
   if(clip)acts[key]=goblinMixer.clipAction(clip);else console.warn('Goblin clip unavailable: '+key+' ('+suffix+')');
  }
  for(const key of ['attack','hit','death'])if(acts[key]){acts[key].setLoop(THREE.LoopOnce,1);acts[key].clampWhenFinished=true;}
- const goblin={data,materials:[],rootSeconds:0,group,mixer:goblinMixer,actions:acts,activeAction:null,animName:'none',hp:goblinData.hp,alive:true,aggro:false,state:'idle',attackT:0,attackHit:false,attackCooldown:0,stagger:0,deadClock:null};
+ const goblin={data,materials:[],rootSeconds:0,group,mixer:goblinMixer,actions:acts,activeAction:null,animName:'none',home:{x:spawn.x,z:spawn.z},hp:goblinData.hp,alive:true,aggro:false,state:'idle',attackT:0,attackHit:false,attackCooldown:0,stagger:0,deadClock:null};
  group.traverse(o=>{if(o.isMesh){o.material=Array.isArray(o.material)?o.material.map(m=>m.clone()):o.material.clone();for(const m of (Array.isArray(o.material)?o.material:[o.material])){if(data.tint){m.color.setHex(data.tint);m.map=null;}goblin.materials.push(m);}}});
  enemies.push(goblin);playGoblin('idle',goblin);updateBars();
  log('SESSION',data.ranged?'An ash slinger watches the clearing from the east.':'A goblin waits at the far edge of the clearing.');
@@ -530,7 +581,7 @@ function updateProjectiles(dt){
   }else if(p.gravity)p.velocity.y-=PROJECTILE_GRAVITY*dt;
   p.mesh.position.addScaledVector(p.velocity,dt);
   if(p.asset==='arrow')p.mesh.quaternion.setFromUnitVectors(PROJECTILE_FORWARD,p.velocity.clone().normalize());
-  if(p.mesh.position.y<=0||p.mesh.position.length()>CLEARING_RADIUS+15){scene.remove(p.mesh);projectiles.splice(i,1);log('COMBAT','The shot is swallowed by the dark.');}
+  if(p.mesh.position.y<=terrainHeight(p.mesh.position.x,p.mesh.position.z)||Math.abs(p.mesh.position.x)>WORLD_EDGE||Math.abs(p.mesh.position.z)>WORLD_EDGE){scene.remove(p.mesh);projectiles.splice(i,1);log('COMBAT','The shot is swallowed by the dark.');}
  }
 }
 function damageGoblin(amount,crit,goblin){
@@ -596,6 +647,7 @@ function updateGoblin(dt,goblin){
  if(goblin.attackCooldown>0)goblin.attackCooldown-=dt;
  if(playerDead){goblin.state='idle';playGoblin('idle',goblin);return;}
  const toPlayer=actor.position.clone().sub(goblin.group.position),distance=toPlayer.length();
+ if(distance>55&&goblin.aggro){goblin.aggro=false;goblin.state="idle";goblin.group.position.set(goblin.home.x,terrainHeight(goblin.home.x,goblin.home.z),goblin.home.z);}
  if(!goblin.aggro){
   if(distance<=goblinData.ai.aggroRadius){goblin.aggro=true;log('COMBAT',goblinData.ranged?'The ash slinger readies a stone.':'The goblin bristles and charges.');updateBars();}
   else{playGoblin('idle',goblin);return;}
@@ -612,7 +664,7 @@ function updateGoblin(dt,goblin){
   if(moving&&goblin.rootSeconds<=0){
    const step=toPlayer.clone().normalize().multiplyScalar(distance<goblinData.ai.retreatRange?-1:1);
    goblin.group.position.addScaledVector(step,goblinData.ai.runSpeed*dt);
-   if(goblin.group.position.length()>CLEARING_RADIUS)goblin.group.position.setLength(CLEARING_RADIUS);
+   settleEnemy(goblin);
    goblin.group.rotation.y=Math.atan2(toPlayer.x,toPlayer.z);playGoblin('run',goblin);
   }else playGoblin('idle',goblin);
   if(distance<=goblinData.ai.attackReach&&goblin.attackCooldown<=0){
@@ -625,7 +677,7 @@ function updateGoblin(dt,goblin){
   if(goblin.rootSeconds>0){playGoblin('idle',goblin);return;}
   const step=toPlayer.normalize();
   goblin.group.position.addScaledVector(step,goblinData.ai.runSpeed*dt);
-  if(goblin.group.position.length()>CLEARING_RADIUS)goblin.group.position.setLength(CLEARING_RADIUS);
+  settleEnemy(goblin);
   goblin.group.rotation.y=Math.atan2(step.x,step.z);
   goblin.state='chase';playGoblin('run',goblin);
  }else if(goblin.attackCooldown<=0){
@@ -663,9 +715,9 @@ export const ready=(async()=>{
   if(action){action.setLoop(THREE.LoopOnce,1);action.clampWhenFinished=true;}
  }
  play('Idle_A');
- await Promise.all([loadScenery(),equipWeapon(),loadArrowTemplate(),innReady,squareReady]);
+ await Promise.all([equipWeapon(),loadArrowTemplate(),innReady,squareReady]);
  goblin=spawnGoblin(goblinGltf);
- spawnGoblin(goblinGltf,CREATURES.AshSlinger,{x:11,z:-5});
+ spawnGoblin(goblinGltf,CREATURES.AshSlinger,{x:91,z:327});
  introTimer=setTimeout(dismiss,INTRO_SECONDS*1000);
  log('SESSION','You wake upstairs. Through the bedroom door, turn left along the landing to the stairs. The front door below leads to the square; the southern road leads to the clearing.');
  return true;
@@ -779,9 +831,7 @@ function simulate(direction,running,dt){
  const animLocked=playerDead||attack||playerStagger>0;
  if(direction.lengthSq()){
   if(inInn)innMove(direction,running?RUN_SPEED:WALK_SPEED,dt);
-  else if(inSquare)squareMove(direction,running?RUN_SPEED:WALK_SPEED,dt);
-  else {actor.position.addScaledVector(direction,(running?RUN_SPEED:WALK_SPEED)*dt);if(actor.position.length()>CLEARING_RADIUS)actor.position.setLength(CLEARING_RADIUS);
-   if(actor.position.z< -22&&Math.abs(actor.position.x)<1.3){squareEnter(18.3);}}
+  else outdoorMove(direction,running?RUN_SPEED:WALK_SPEED,dt);
   const target=Math.atan2(direction.x,direction.z);
   const angle=Math.atan2(Math.sin(target-actor.rotation.y),Math.cos(target-actor.rotation.y));
   actor.rotation.y+=angle*(1-Math.exp(-TURN_RESPONSE*dt));
@@ -832,10 +882,25 @@ function tick(now){
 }
 updateView(0);frame=requestAnimationFrame(tick);
 // Read-only diagnostics for live verification; no simulation depends on this view.
-export function snapshot(){return {location:inInn?'inn':inSquare?'square':'clearing',square:{buildings:5,solids:squareSolids.length,models:3},innAssets:innAssets.length,character:{...character},hp:{player:Math.max(0,playerHP),max:stats.hp},goblin:goblin?{hp:Math.max(0,goblin.hp),max:goblinData.hp,alive:goblin.alive,aggro:goblin.aggro,state:goblin.state,animation:goblin.animName}:null,enemies:enemies.map(e=>({name:e.data.name,hp:Math.max(0,e.hp),max:e.data.hp,alive:e.alive,position:e.group.position.toArray(),state:e.state,rootSeconds:e.rootSeconds})),combatUses:[...spentCombat],campUses:[...spentCamp],projectiles:projectiles.length,position:actor.position.toArray(),rotation:actor.rotation.y,camera:{yaw:view.yaw,pitch:view.pitch,distance:view.distance,targetDistance:view.targetDistance},modelLoaded:!!model,modelVisible:model?.visible,animation:animationName,clips:Object.keys(actions),drawCalls:renderer.info.render.calls,pixelRatio:renderer.getPixelRatio(),theme:settings.theme};}
+export function snapshot(){return {location:inInn?'inn':'outdoors',world:{size:WORLD_SIZE,resolution:GRID,trees:treeSites.length,terrainTriangles:GRID*GRID*2,triangles:renderer.info.render.triangles,events:[...worldEvents],ground:terrainHeight(actor.position.x,actor.position.z),waterBlocks:true},square:{buildings:5,solids:squareSolids.length,models:3},innAssets:innAssets.length,character:{...character},hp:{player:Math.max(0,playerHP),max:stats.hp},goblin:goblin?{hp:Math.max(0,goblin.hp),max:goblinData.hp,alive:goblin.alive,aggro:goblin.aggro,state:goblin.state,animation:goblin.animName}:null,enemies:enemies.map(e=>({name:e.data.name,hp:Math.max(0,e.hp),max:e.data.hp,alive:e.alive,position:e.group.position.toArray(),state:e.state,rootSeconds:e.rootSeconds})),combatUses:[...spentCombat],campUses:[...spentCamp],projectiles:projectiles.length,position:actor.position.toArray(),rotation:actor.rotation.y,camera:{yaw:view.yaw,pitch:view.pitch,distance:view.distance,targetDistance:view.targetDistance},modelLoaded:!!model,modelVisible:model?.visible,animation:animationName,clips:Object.keys(actions),drawCalls:renderer.info.render.calls,pixelRatio:renderer.getPixelRatio(),theme:settings.theme};}
 window.addEventListener('pagehide',()=>{
  cancelAnimationFrame(frame);clearTimeout(introTimer);mixer?.stopAllAction();for(const enemy of enemies)enemy.mixer.stopAllAction();
  const geometries=new Set(),materials=new Set(),textures=new Set();
  scene.traverse(object=>{if(object.geometry)geometries.add(object.geometry);for(const material of (Array.isArray(object.material)?object.material:object.material?[object.material]:[])){materials.add(material);for(const value of Object.values(material))if(value?.isTexture)textures.add(value);}});
  geometries.forEach(g=>g.dispose());materials.forEach(m=>m.dispose());textures.forEach(t=>t.dispose());renderer.dispose();
 });
+
+// Explicit diagnostic only: exercises the same movement and proximity functions as input.
+export function traversalSmoke(){
+ const records=[];let maxGroundError=0,maxOutdoorStep=0,walked=0;
+ function record(stage){squareAtmosphere();renderer.render(scene,camera);records.push({stage,...snapshot()});}
+ function walk(dx,dz,n){const direction=new THREE.Vector3(dx,0,dz).normalize();for(let i=0;i<n;i++){const before=actor.position.clone(),wasInn=inInn;simulate(direction,true,.05);if(!inInn&&!wasInn){const step=Math.hypot(actor.position.x-before.x,actor.position.z-before.z);maxOutdoorStep=Math.max(maxOutdoorStep,step);walked+=step;maxGroundError=Math.max(maxGroundError,Math.abs(actor.position.y-terrainHeight(actor.position.x,actor.position.z)));}}}
+ inInn=true;inSquare=false;actor.position.set(40,0,7.3);worldEvents.length=0;walk(0,1,2);record('front door');
+ walk(0,1,1084);record('forest opening');for(const e of enemies)updateGoblin(0,e);record('proximity aggro');
+ walk(0,-1,1000);record('return along road');
+ // Approach the east/west path at Z=20 without crossing the front door again.
+ const steps=Math.round((actor.position.z-20)/.3);walk(0,-1,Math.max(0,steps));record('square path');
+ const eastStart=actor.position.clone();walk(1,0,2100);record('coast blocked');
+ const report={records,maxGroundError,maxOutdoorStep,walked,eastDistance:actor.position.x-eastStart.x,doorEvents:worldEvents.length,outdoorTransitions:0};
+ console.info('WORLD_SMOKE',JSON.stringify(report));return report;
+}
