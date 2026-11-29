@@ -1010,7 +1010,7 @@ function tick(now){
  simulate(movementIntent(),keys.has('ShiftLeft')||keys.has('ShiftRight'),dt);
  for(const enemy of enemies)updateGoblin(dt,enemy);
  updateProjectiles(dt);
- if(!resting)worldSeconds=(worldSeconds+clockDelta)%DAY_SECONDS;restPrompt.hidden=!canRest();advanceDistant(dt);advanceMarsh(dt);advanceClouds(dt);advanceWildlife(dt);advanceAmbience(dt);advanceCompany(dt);advanceRumors(dt);updateView(dt);updateEnemyPlates();innCutaway(performance.now()/1000);squareAtmosphere();renderer.render(scene,camera);frame=requestAnimationFrame(tick);
+ if(!resting)worldSeconds=(worldSeconds+clockDelta)%DAY_SECONDS;restPrompt.hidden=!canRest();advanceDistant(dt);advanceMarsh(dt);advanceClouds(dt);advanceWildlife(dt);advanceAmbience(dt);advanceCompany(dt);advanceRumors(dt);advanceHammer(dt);updateView(dt);updateEnemyPlates();innCutaway(performance.now()/1000);squareAtmosphere();renderer.render(scene,camera);frame=requestAnimationFrame(tick);
 }
 updateView(0);frame=requestAnimationFrame(tick);
 // Read-only diagnostics for live verification; no simulation depends on this view.
@@ -1578,3 +1578,8 @@ function advanceRumors(dt){
  const i=patrons.findIndex((g,i)=>!rumorVisit.has(i)&&Math.hypot(actor.position.x-40-g.position.x,actor.position.z-g.position.z)<2.8);
  if(i<0)return;rumorVisit.add(i);const line=rumors[(rumorIndex++ +i*3)%rumors.length];rumorText.textContent=line;rumorHistory.push(line);rumorHistory=rumorHistory.slice(-12);rumorLife=5;rumorWait=24;
 }
+
+let hammerWait=.5;const townSoundStats={hammer:0,bell:0,murmur:0};
+function townFalloff(x,z,range,inside=inInn){return inside?0:Math.pow(Math.max(0,1-Math.hypot(actor.position.x-x,actor.position.z-z)/range),2);}
+function townTone(context,hz,volume,duration,metal=false){if(!omenUnlocked||!context||context.state!=='running'||volume<=0)return false;try{const t=context.currentTime;for(const [ratio,weight] of (metal?[[1,1],[2.76,.45],[5.4,.18]]:[[1,1]])){const o=context.createOscillator(),g=context.createGain();o.type='sine';o.frequency.value=hz*ratio;g.gain.setValueAtTime(0,t);g.gain.linearRampToValueAtTime(volume*weight,t+.006);g.gain.exponentialRampToValueAtTime(.00001,t+duration);o.connect(g);g.connect(context.destination);o.start(t);o.stop(t+duration+.02);o.onended=()=>{o.disconnect();g.disconnect();};}return true;}catch{return false;}}
+function advanceHammer(dt){hammerWait-=dt;if(hammerWait>0)return;hammerWait=.72+Math.random()*.22;if(cycleState().night>.15)return;const v=.11*townFalloff(105,-25,65);if(townTone(ambience?.context,680+Math.random()*45,v,.55,true))townSoundStats.hammer++;}
