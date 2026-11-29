@@ -1044,7 +1044,7 @@ const townBuildings=[
  {type:'chapel',x:80,z:-34,w:10,d:10,h:5,rotation:0,roof:'gabled',stone:3.1,pitch:.72},
  {type:'house',x:99,z:-40,w:7,d:8,h:4.1,rotation:-.05,roof:'hipped',stone:0,pitch:.62},
  {type:'house',x:59,z:-40,w:8,d:7,h:5.1,rotation:.08,roof:'gabled',stone:2.6,pitch:.67},
- {type:'house',x:119,z:-40,w:7,d:9,h:3.6,rotation:Math.PI/2-.04,roof:'gabled',stone:.7,pitch:.5}
+ {type:'house',x:119,z:-40,w:7,d:9,h:3.6,rotation:-Math.PI/2+.04,roof:'gabled',stone:.7,pitch:.5}
 ];
 const buildingBaseline={meshes:squareRoot.children.filter(o=>o.isMesh).length,triangles:squareRoot.children.filter(o=>o.isMesh).reduce((n,o)=>n+(o.geometry.index?o.geometry.index.count:o.geometry.attributes.position.count)/3*(o.count||1),0)};
 function buildingCorners(b){const c=Math.cos(b.rotation),s=Math.sin(b.rotation);return [[-1,-1],[-1,1],[1,1],[1,-1]].map(([i,j])=>[b.x+i*b.w/2*c+j*b.d/2*s,b.z-i*b.w/2*s+j*b.d/2*c]);}
@@ -1109,7 +1109,8 @@ export function townInteriorSmoke(){
  inInn=true;interiorKind='inn';actor.position.set(...innSpawn);worldEvents.length=0;row('inn bedroom spawn');
  walkTo(-40,-6.5);walkTo(-40,-2);walkTo(-43.2,-2);row('second bedroom');walkTo(-40,-2);walkTo(-40,2.5);walkTo(-43.2,2.5);row('third bedroom');walkTo(-40,2.5);walkTo(-40,6.7);walkTo(-37.6,6.7);row('front desk foyer');walkTo(-40,6.7);walkTo(-40,10.6);row('inn exit fade');
  walkTo(64,-10.6);walkTo(64,-20);walkTo(80,-20);walkTo(80,-18.7);walkTo(87.5,-18.7);walkTo(87.5,-10.6);walkTo(80,-10.6);walkTo(80,-12);row('tavern entry fade');
- if(inInn&&interiorKind==='tavern'){walkTo(40,4.8);walkTo(41.5,4.8);walkTo(41.5,0);row('drinking area');walkTo(40,0);walkTo(40,-1.4);walkTo(38.5,-1.4);walkTo(38.5,-2.3);walkTo(36.5,-2.3);row('near bar');walkTo(38.5,-2.3);walkTo(38.5,-1.4);walkTo(40,-1.4);walkTo(40,1.75);walkTo(35.8,1.75);row('near hearth');walkTo(40,1.75);walkTo(40,7.7);row('tavern exit fade');}
+ if(inInn&&interiorKind==='tavern'){walkTo(40,4.8);walkTo(41.5,4.8);walkTo(41.5,0);row('drinking area');walkTo(40,0);walkTo(40,-1.4);walkTo(38.5,-1.4);walkTo(38.5,-3.5);walkTo(38.2,-3.5);row('near bar');walkTo(38.5,-3.5);walkTo(38.5,-1.4);walkTo(40,-1.4);walkTo(40,1.75);walkTo(35.8,1.75);row('near hearth');walkTo(40,1.75);walkTo(40,7.7);row('tavern exit fade');}
+ walkTo(55,-10.7);walkTo(55,-11.8);row('inn re-entry fade');if(inInn&&interiorKind==='inn'){walkTo(-40,6.7);walkTo(-40,-6.5);walkTo(-43.2,-6.5);row('return to bedroom');}
  const report={rows,errors,maxGroundError,doorEvents:worldEvents.filter(e=>e.type==='door').length,layout:townLayoutReport()};console.info('TOWN_SMOKE',JSON.stringify(report));return report;
 }
 
