@@ -1010,7 +1010,7 @@ function tick(now){
  simulate(movementIntent(),keys.has('ShiftLeft')||keys.has('ShiftRight'),dt);
  for(const enemy of enemies)updateGoblin(dt,enemy);
  updateProjectiles(dt);
- if(!resting)worldSeconds=(worldSeconds+clockDelta)%DAY_SECONDS;restPrompt.hidden=!canRest();advanceDistant(dt);advanceMarsh(dt);advanceClouds(dt);advanceWildlife(dt);advanceAmbience(dt);updateView(dt);updateEnemyPlates();innCutaway(performance.now()/1000);squareAtmosphere();renderer.render(scene,camera);frame=requestAnimationFrame(tick);
+ if(!resting)worldSeconds=(worldSeconds+clockDelta)%DAY_SECONDS;restPrompt.hidden=!canRest();advanceDistant(dt);advanceMarsh(dt);advanceClouds(dt);advanceWildlife(dt);advanceAmbience(dt);advanceCompany(dt);updateView(dt);updateEnemyPlates();innCutaway(performance.now()/1000);squareAtmosphere();renderer.render(scene,camera);frame=requestAnimationFrame(tick);
 }
 updateView(0);frame=requestAnimationFrame(tick);
 // Read-only diagnostics for live verification; no simulation depends on this view.
@@ -1553,3 +1553,16 @@ export function cycleRegressionSmoke(){
  const report={phases,dragons,readability,interiors,performance:daylightSmoke()};console.info('CYCLE_REGRESSION_SMOKE',JSON.stringify(report));return report;
  }finally{worldSeconds=saved.seconds;inInn=saved.inside;interiorKind=saved.kind;actor.position.copy(saved.p);squareAtmosphere();}
 }
+
+// Quiet company behind the counter, including through the night.
+const townsfolk=[];
+function tavernFigure(x,z,color,seated=false){
+ const g=new THREE.Group(),cloth=new THREE.MeshStandardMaterial({color,roughness:1}),skin=new THREE.MeshStandardMaterial({color:0xb58c6a,roughness:1});
+ const part=(geo,mat,px,py,pz)=>{const m=new THREE.Mesh(geo,mat);m.position.set(px,py,pz);m.raycast=()=>{};g.add(m);return m;};
+ part(new THREE.CylinderGeometry(.23,.3,.64,6),cloth,0,seated?.86:1.02,0);
+ part(new THREE.IcosahedronGeometry(.21,1),skin,0,seated?1.39:1.56,0);
+ for(const s of [-1,1]){part(new THREE.CylinderGeometry(.07,.08,.53,5),cloth,s*.31,seated?.85:1.04,0);part(new THREE.CylinderGeometry(.09,.1,seated?.38:.65,5),cloth,s*.13,seated?.36:.35,seated?.22:0);}
+ g.position.set(x,0,z);g.userData.nonTarget=true;tavernRoot.add(g);townsfolk.push(g);return g;
+}
+const innkeeper=tavernFigure(-3.9,-4.65,0x75614c);
+function advanceCompany(dt){for(let i=0;i<townsfolk.length;i++){const g=townsfolk[i];g.scale.y=1+.009*Math.sin(ambientClock*1.3+i);g.rotation.y=.025*Math.sin(ambientClock*.37+i);}}
