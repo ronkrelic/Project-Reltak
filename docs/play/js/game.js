@@ -1051,7 +1051,7 @@ export function terrainDetailSmoke(){
  const records=[],samples=[];inInn=true;inSquare=false;actor.position.set(40,0,7.3);worldEvents.length=0;
  const walk=(dx,dz,n)=>{const d=new THREE.Vector3(dx,0,dz);for(let i=0;i<n;i++){simulate(d,true,.05);samples.push(Math.abs(actor.position.y-terrainHeight(actor.position.x,actor.position.z)));}};
  const record=stage=>{squareAtmosphere();updateView(1);renderer.render(scene,camera);records.push({stage,position:actor.position.toArray(),drawCalls:renderer.info.render.calls,triangles:renderer.info.render.triangles,aggro:enemies.filter(e=>e.aggro).length,location:inInn?'inn':'outdoors'});};
- walk(0,1,2);record('door exit');walk(0,1,240);record('flagstone');walk(0,1,180);record('dirt');walk(0,1,660);record('forest opening');for(const e of enemies)updateGoblin(0,e);record('proximity aggro');walk(0,-1,1000);record('return');
+ walk(0,1,2);record('door exit');walk(0,1,240);record('flagstone');walk(0,1,200);record('dirt');walk(0,1,640);record('forest opening');for(const e of enemies)updateGoblin(0,e);record('proximity aggro');walk(0,-1,1000);record('return');
  actor.position.set(60,terrainHeight(60,159.5),159.5);walk(0,1,10);const blocked=actor.position.z<159.6;record('fence blocked');
  actor.position.set(80,terrainHeight(80,159.5),159.5);walk(0,1,10);const gap=actor.position.z>162;record('crossing gap');
  const report={...terrainDetailReport(),records,maxGroundError:Math.max(...samples),doorEvents:worldEvents.filter(e=>e.type==='door').length,fenceBlocked:blocked,crossingPass:gap};console.info('TERRAIN_DETAIL_SMOKE',JSON.stringify(report));return report;
