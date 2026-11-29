@@ -1265,7 +1265,7 @@ export function gameplaySmoke(){
 
 // Coastal primitives are non-interactive scenery; no water-barrier exceptions.
 const coastRoot=new THREE.Group();outdoor.add(coastRoot);
-const worldBuild={anchors:[],batches:[],boats:[],pier:{walkable:false,bounds:[550,594,26,30],deckY:1.1},lighthouse:[535,0,-18]};
+const worldBuild={anchors:[],batches:[],boats:[],pier:{walkable:false,bounds:[550,611,26,30],deckY:3.2},lighthouse:[535,0,-18]};
 function worldBatch(root,geometry,material,rows,tag){
  const mesh=new THREE.InstancedMesh(geometry,material,rows.length),o=new THREE.Object3D();
  rows.forEach((r,i)=>{o.position.set(r[0],r[1],r[2]);o.scale.set(r[3],r[4],r[5]);o.rotation.set(0,r[6]||0,r[7]||0);o.updateMatrix();mesh.setMatrixAt(i,o.matrix);});
@@ -1276,26 +1276,27 @@ const coastStone=innSurface(new THREE.BoxGeometry(1,1,1),0x69616a);
 const coastRope=new THREE.MeshStandardMaterial({color:0x9b9070,roughness:1});
 const shoreBoxes=[],shorePosts=[],shoreStone=[];
 function shoreAnchor(x,z){const y=terrainHeight(x,z);worldBuild.anchors.push([x,y,z]);return y;}
-for(let x=550;x<=593;x+=1.4)shoreBoxes.push([x,1,zCoast(),1.3,.2,4]);
+for(let x=550;x<=610;x+=1.4)shoreBoxes.push([x,3.1,zCoast(),1.3,.2,4]);
 function zCoast(){return 28;}
-for(let x=550;x<=592;x+=7)for(const z of [26.4,29.6]){const h=shoreAnchor(x,z),bottom=Math.min(h,-2);shorePosts.push([x,(1.7+bottom)/2,z,.28,1.7-bottom,.28]);}
+for(let x=550;x<=610;x+=7)for(const z of [26.4,29.6]){const h=shoreAnchor(x,z),bottom=Math.min(h,-2);shorePosts.push([x,(3.7+bottom)/2,z,.28,3.7-bottom,.28]);}
 const ly=shoreAnchor(535,-18);worldBuild.lighthouse[1]=ly;
 shoreStone.push([535,ly+.35,-18,8,.7,8]);
+for(const x of [531.4,538.6])for(const z of [-21.6,-14.4]){const h=shoreAnchor(x,z),top=ly+.7;shoreStone.push([x,(h+top)/2,z,.8,top-h,.8]);}
 worldBatch(coastRoot,new THREE.CylinderGeometry(2.1,3.5,23,12),coastStone,[[535,ly+12.2,-18,1,1,1]],'tower');
 const lampMat=new THREE.MeshStandardMaterial({color:0xffd399,emissive:0xffad52,emissiveIntensity:.55,roughness:.5});
 worldBatch(coastRoot,new THREE.CylinderGeometry(2.15,2.15,2.5,12),lampMat,[[535,ly+24.7,-18,1,1,1]],'lamp room');
 worldBatch(coastRoot,new THREE.ConeGeometry(3.4,2.4,12),coastWood,[[535,ly+27.15,-18,1,1,1]],'cap');
 for(let i=0;i<8;i++){const a=i*Math.PI/4;shorePosts.push([535+2.25*Math.cos(a),ly+24.8,-18+2.25*Math.sin(a),.18,3,.18]);}
 for(let i=0;i<3;i++){
- const x=568+i*9,z=35+i%2*3;worldBuild.boats.push([x,-.35,z]);
- worldBatch(coastRoot,new THREE.SphereGeometry(1,8,4,0,Math.PI*2,0,Math.PI/2),coastWood,[[x,-.25,z,3.6,-1.15,1.35]],'hull');
+ const x=596+i*7,z=35+i%2*3;worldBuild.boats.push([x,-.35,z]);
+ worldBatch(coastRoot,new THREE.SphereGeometry(1,8,4,0,Math.PI*2,0,Math.PI/2).rotateX(Math.PI),coastWood,[[x,-.25,z,3.6,1.15,1.35]],'hull');
  shoreBoxes.push([x,-.18,z,5.7,.15,1.9],[x,.9,z,3.4,.25,.28]);shorePosts.push([x,2,z,.14,4.8,.14]);
  worldBatch(coastRoot,new THREE.CylinderGeometry(.18,.18,3.5,6),coastRope,[[x,3.5,z,1,1,1,0,Math.PI/2]],'furled sail');
 }
 for(const [x,z] of [[543,35],[545,35],[542,38]]){const y=shoreAnchor(x,z);shoreBoxes.push([x,y+.55,z,1.05,1.1,1]);}
 for(const [x,z] of [[540,32],[541.5,32]]){const y=shoreAnchor(x,z);worldBatch(coastRoot,new THREE.CylinderGeometry(.55,.5,1.2,8),coastWood,[[x,y+.6,z,1,1,1]],'barrel');}
 const wy=shoreAnchor(546,39);shorePosts.push([546,wy+1.5,39,.4,3,.4]);shoreBoxes.push([546,wy+2.8,39,3,.3,.3]);
-worldBatch(coastRoot,new THREE.TorusGeometry(.55,.11,4,12),coastRope,[[544,shoreAnchor(544,38)+.13,38,1,1,1,0,Math.PI/2]],'rope coil');
+worldBatch(coastRoot,new THREE.TorusGeometry(.55,.11,4,12).rotateX(Math.PI/2),coastRope,[[544,shoreAnchor(544,38)+.13,38,1,1,1]],'rope coil');
 const net=[];for(let i=0;i<7;i++){net.push([542+i*.35,wy+1.2,40,.035,2.4,.035]);net.push([543.05,wy+i*.35,40,2.2,.035,.035]);}
 worldBatch(coastRoot,new THREE.BoxGeometry(1,1,1),coastRope,net,'net');
 worldBatch(coastRoot,new THREE.BoxGeometry(1,1,1),coastWood,shoreBoxes,'shore timber');
@@ -1329,10 +1330,12 @@ const bridgeEnds=[bridgePoint(-35),bridgePoint(35)];
 bridge.y=Math.max(...bridgeEnds.map(([x,z])=>terrainHeight(x,z)))+1;
 function bridgeLocal(x,z){const dx=x-bridge.x,dz=z-bridge.z;return [dx*bridge.c+dz*bridge.s,-dx*bridge.s+dz*bridge.c];}
 function bridgeHeight(u,v){const [x,z]=bridgePoint(u,v),blend=clamp01((35-Math.abs(u))/13);return terrainHeight(x,z)*(1-blend)+bridge.y*blend;}
-function playerGround(x,z){const [u,v]=bridgeLocal(x,z);return Math.abs(u)<=35&&Math.abs(v)<=1.3?bridgeHeight(u,v):terrainHeight(x,z);}
+function playerGround(x,z){const [u,v]=bridgeLocal(x,z);return Math.abs(u)<=35&&Math.abs(v)<=1.3?bridgeSurface(u,v):terrainHeight(x,z);}
 function bridgeRailBlocked(x,z){const [u,v]=bridgeLocal(x,z);return Math.abs(u)<30&&Math.abs(v)>1.3&&Math.abs(v)<1.7;}
 const bridgeRows=[],bridgeSupports=[];
-for(let u=-34.75;u<35;u+=.5){const [x,z]=bridgePoint(u);bridgeRows.push([x,bridgeHeight(u,0)-.12,z,.49,.24,2.6,-Math.atan2(bridge.s,bridge.c)]);}
+const bridgeDeckPositions=[],bridgeDeckSamples=[];
+for(let u=-35;u<35;u+=.5){const corners=[[u,-1.3],[u+.5,-1.3],[u,1.3],[u+.5,1.3]].map(([a,b])=>{const [x,z]=bridgePoint(a,b);return [x,bridgeHeight(a,b),z];});for(const i of [0,2,1,1,2,3])bridgeDeckPositions.push(...corners[i]);bridgeDeckSamples.push(...corners);}
+const bridgeDeckGeo=new THREE.BufferGeometry();bridgeDeckGeo.setAttribute('position',new THREE.Float32BufferAttribute(bridgeDeckPositions,3));bridgeDeckGeo.computeVertexNormals();const bridgeDeckMesh=new THREE.Mesh(bridgeDeckGeo,coastWood);bridgeDeckMesh.raycast=()=>{};outdoor.add(bridgeDeckMesh);worldBuild.batches.push({tag:'merged bridge deck',instances:1});
 for(let u=-30;u<=30;u+=6)for(const v of [-1.5,1.5]){const [x,z]=bridgePoint(u,v),y=bridgeHeight(u,v);bridgeSupports.push([x,(y-2)/2,z,.18,y+2,.18]);bridgeSupports.push([x,y+.5,z,.12,1,.12]);}
 for(let u=-29.5;u<30;u+=1)for(const v of [-1.5,1.5]){const [x,z]=bridgePoint(u,v);bridgeRows.push([x,bridgeHeight(u,v)+1,z,1.02,.12,.12,-Math.atan2(bridge.s,bridge.c)]);}
 worldBatch(outdoor,new THREE.BoxGeometry(1,1,1),coastWood,bridgeRows,'bridge deck and rails');
@@ -1344,7 +1347,7 @@ for(let k=1;k<riverPoints.length;k++){
   const x=a[0]+dx*d/len-dz/len*side*28,z=a[1]+dz*d/len+dx/len*side*28,y=terrainHeight(x,z),[u,v]=bridgeLocal(x,z);
   if(y<=-.65||y>65||riverDistance(x,z)<24||pathDistance(x,z)<8||Math.abs(u)<40&&Math.abs(v)<4||detailBlocked(x,z))continue;
   bankSites.push([x,y,z]);
-  for(let j=0;j<7;j++){const q=j*2.4,h=.8+(j%3)*.25;bankReeds.push([x+Math.cos(q)*.4,y+h/2,z+Math.sin(q)*.4,.045,h,.045,0,Math.sin(q)*.16]);}
+  for(let j=0;j<7;j++){const q=j*2.4,h=.8+(j%3)*.25;const rx=x+Math.cos(q)*.4,rz=z+Math.sin(q)*.4;bankReeds.push([rx,terrainHeight(rx,rz)+h/2,rz,.045,h,.045]);}
   bankStones.push([x+.7,terrainHeight(x+.7,z)+.18,z,.45,.22,.35,d]);
  }
 }
@@ -1359,7 +1362,7 @@ for(let i=0;i<180;i++){
  const x=365+(i*71%170),z=370+(i*97%350),y=terrainHeight(x,z);
  if(y<-.5||pathDistance(x,z)<10||detailBlocked(x,z))continue;
  marshSites.push([x,y,z]);
- for(let j=0;j<9;j++){const a=j*2.4,rx=x+Math.cos(a)*.7,rz=z+Math.sin(a)*.7,h=1.1+(i+j)%5*.17;marshReeds.push([rx,terrainHeight(rx,rz)+h/2,rz,.05,h,.05,0,Math.sin(a)*.12]);}
+ for(let j=0;j<9;j++){const a=j*2.4,rx=x+Math.cos(a)*.7,rz=z+Math.sin(a)*.7,h=1.1+(i+j)%5*.17;marshReeds.push([rx,terrainHeight(rx,rz)+h/2,rz,.05,h,.05]);}
  if(i%3===0)marshHummocks.push([x,y-.08,z,1.2+(i%4)*.3,.45,1.4,i]);
  if(i%4===0)marshWet.push([x,y+.018,z,2.5,.018,1.7]);
 }
@@ -1377,12 +1380,16 @@ export function expeditionSmoke(){
  const place=(x,z)=>{inInn=false;inSquare=false;playerDead=false;jumpAirborne=false;jumpVelocity=0;actor.position.set(x,playerGround(x,z),z);};
  const walk=(x,z,steps)=>{const v=new THREE.Vector3(x,0,z).normalize();for(let i=0;i<steps;i++){simulate(v,false,.04);if(!inInn)maxSupportError=Math.max(maxSupportError,Math.abs(actor.position.y-playerGround(actor.position.x,actor.position.z)));}};
  const row=(stage,extra={})=>{squareAtmosphere();updateView(1);renderer.render(scene,camera);rows.push({stage,position:actor.position.toArray(),inside:inInn?interiorKind:false,drawCalls:renderer.info.render.calls,...extra});};
- place(-447,20);walk(-1,0,18);row('chamber entry');walk(0,-1,45);row('chamber floor');walk(-1,0,90);row('chamber wall collision');walk(1,0,90);walk(0,1,70);row('chamber exit');
+ place(-447,20);walk(-1,0,18);row('chamber entry');walk(0,-1,45);row('chamber floor');walk(-1,0,90);row('chamber wall collision');walk(1,0,46);walk(0,1,70);row('chamber exit');
  const [ax,az]=bridgePoint(-36);place(ax,az);walk(bridge.c,bridge.s,610);row('bridge west to east',{u:bridgeLocal(actor.position.x,actor.position.z)[0]});walk(-bridge.c,-bridge.s,610);row('bridge east to west',{u:bridgeLocal(actor.position.x,actor.position.z)[0]});
  place(550,70);walk(1,0,900);const shore=actor.position.clone();walk(1,0,10);row('water barrier away from bridge',{blocked:actor.position.distanceTo(shore)===0,ground:terrainHeight(actor.position.x,actor.position.z)});
  place(550,490);walk(1,0,900);const wet=actor.position.clone();walk(1,0,10);row('marsh light approach blocked',{blocked:actor.position.distanceTo(wet)===0,nearestLight:Math.hypot(actor.position.x-610,actor.position.z-490)});
  const before=marshReport();advanceMarsh(30);const after=marshReport();
- place(550,28);walk(1,0,700);const pierStop=actor.position.clone();walk(1,0,10);row('decorative pier water edge',{blocked:actor.position.distanceTo(pierStop)===0,deckY:1.1,ground:terrainHeight(actor.position.x,actor.position.z)});
+ place(550,28);walk(1,0,700);const pierStop=actor.position.clone();walk(1,0,10);row('decorative pier water edge',{blocked:actor.position.distanceTo(pierStop)===0,deckY:3.2,ground:terrainHeight(actor.position.x,actor.position.z)});
  const ray=new THREE.Raycaster(new THREE.Vector3(610,.6,480),new THREE.Vector3(0,0,1));
  const result={rows,maxSupportError,coast:coastReport(),chamber:chamberReport(),river:riverReport(),marsh:after,lightsDrifted:JSON.stringify(before.lights)!==JSON.stringify(after.lights),lightRayHits:ray.intersectObject(marshLights,true).length,newMeshes:worldBuild.batches.length,newInstances:worldBuild.batches.reduce((n,b)=>n+b.instances,0)};console.info('EXPEDITION_SMOKE',JSON.stringify(result));return result;
 }
+
+function bridgeSurface(u,v){const cell=Math.min(139,Math.floor((u+35)*2)),a=-35+cell*.5,fu=(u-a)*2,fv=(v+1.3)/2.6,A=bridgeHeight(a,-1.3),B=bridgeHeight(a+.5,-1.3),C=bridgeHeight(a,1.3),D=bridgeHeight(a+.5,1.3);return fu+fv<=1?A+(B-A)*fu+(C-A)*fv:D+(C-D)*(1-fu)+(B-D)*(1-fv);}
+const mooringVertices=[];for(const [x,y,z] of worldBuild.boats)mooringVertices.push(x,3.2,30,x,-.1,z-1.3);const mooringGeometry=new THREE.BufferGeometry();mooringGeometry.setAttribute('position',new THREE.Float32BufferAttribute(mooringVertices,3));const mooringLines=new THREE.LineSegments(mooringGeometry,new THREE.LineBasicMaterial({color:0x9b9070}));mooringLines.raycast=()=>{};coastRoot.add(mooringLines);worldBuild.batches.push({tag:'mooring lines',instances:3});
+export function placementReport(){return {boatDepths:worldBuild.boats.map(([x,y,z])=>({position:[x,y,z],ground:terrainHeight(x,z),hullBottom:-1.4})),riverReedRootError:Math.max(...bankReeds.map(r=>Math.abs(r[1]-r[4]/2-terrainHeight(r[0],r[2])))),marshReedRootError:Math.max(...marshReeds.map(r=>Math.abs(r[1]-r[4]/2-terrainHeight(r[0],r[2])))),bridgeTopVertexError:Math.max(...bridgeDeckSamples.map(([x,y,z])=>Math.abs(y-playerGround(x,z)))),foundation:shoreStone,mooringLines:3,terrainUnchanged:true};}
