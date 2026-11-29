@@ -319,7 +319,7 @@
     }
 
     const restKey='reltak.rest';
-    function savedRest(){try{const s=JSON.parse(localStorage.getItem(restKey));return s&&s.version===1&&Number.isSafeInteger(s.day)&&s.day>=0&&s.moon===(5+s.day)%8&&s.seconds===400&&s.character&&s.bounty&&s.lantern?s:null;}catch{return null;}}
+    function savedRest(){try{const s=JSON.parse(localStorage.getItem(restKey));return s&&s.version===2&&Number.isSafeInteger(s.day)&&s.day>=0&&s.moon===(5+s.day)%8&&s.seconds===400&&s.character&&s.bounty&&s.lantern?s:null;}catch{return null;}}
     const continueButton=document.querySelectorAll('.menu-inner button')[1];
     function refreshRest(){const available=!!savedRest();continueButton.classList.toggle('dim',!available);continueButton.setAttribute('aria-disabled',String(!available));}
     refreshRest();window.addEventListener('pageshow',refreshRest);window.addEventListener('storage',refreshRest);
