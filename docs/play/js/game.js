@@ -1035,7 +1035,7 @@ function tick(now){
  simulate(movementIntent(),keys.has('ShiftLeft')||keys.has('ShiftRight'),dt);
  for(const enemy of enemies)updateGoblin(dt,enemy);
  updateProjectiles(dt);
- if(!resting)advanceWorldTime(clockDelta);restPrompt.hidden=!canRest();advanceMeteors(dt);advanceDistant(dt);advanceMarsh(dt);advanceClouds(dt);advanceWildlife(dt);advanceAmbience(dt);advanceFarm(dt);advanceKeeper(dt);advanceRoutines(dt);advanceCompany(dt);advanceEconomy(dt);advanceLoot(dt);advanceRumors(dt);advanceHammer(dt);advanceTownSounds(dt);updateView(dt);updateEnemyPlates();innCutaway(performance.now()/1000);squareAtmosphere();renderer.render(scene,camera);frame=requestAnimationFrame(tick);
+ if(!resting)advanceWorldTime(clockDelta);restPrompt.hidden=!canRest();advanceMeteors(dt);advanceDistant(dt);advanceMarsh(dt);advanceClouds(dt);advanceWildlife(dt);advanceAmbience(dt);advanceFarm(dt);advanceKeeper(dt);advanceCat(dt);advanceRoutines(dt);advanceCompany(dt);advanceEconomy(dt);advanceLoot(dt);advanceRumors(dt);advanceHammer(dt);advanceTownSounds(dt);updateView(dt);updateEnemyPlates();innCutaway(performance.now()/1000);squareAtmosphere();renderer.render(scene,camera);frame=requestAnimationFrame(tick);
 }
 updateView(0);frame=requestAnimationFrame(tick);
 // Read-only diagnostics for live verification; no simulation depends on this view.
@@ -1895,8 +1895,9 @@ function advanceRoutines(dt){const h=worldSeconds/50;
  }
  }
  // Shopkeeper's trade hours are unchanged. The short daily walk stays before the counter.
- const target=h>=5.8&&h<6?[57,4]:h>=6&&h<17.8?[57,8]:h>=17.8&&h<18?[57,4]:[57,1];
- routineMove(shopKeeper,target,dt,.5);
+ const open=h>=6&&h<17.8,path=[[57,8],[60.45,8],[60.45,5.5],[57,4],[64,4]];
+ if(shopKeeper.userData.commutingOpen!==open){shopKeeper.userData.commutingOpen=open;shopKeeper.userData.leg=open?4:0;}
+ let leg=shopKeeper.userData.leg??0;if(routineMove(shopKeeper,path[leg],dt,.5)){leg=THREE.MathUtils.clamp(leg+(open?-1:1),0,4);shopKeeper.userData.leg=leg;}
 }
 
 // A shore-side keeper; the decorative pier remains non-walkable.
@@ -1909,3 +1910,42 @@ function advanceKeeper(dt){const h=worldSeconds/50,phase=h<5?'late':h<7?'dawn':h
  for(const s of [-1,1]){n=lifeBox(keeperBatch,n,a,s*.32,1.02,0,.13,.65,.14,0x66685a);n=lifeBox(keeperBatch,n,a,s*.14,.34,0,.16,.65,.19,0x514e43);}keeperBatch.count=n;keeperBatch.instanceMatrix.needsUpdate=true;keeperBatch.instanceColor.needsUpdate=true;
 }
 advanceKeeper(0);
+
+// A continuous resident: position is never reset at a time-of-day boundary.
+const catBatch=lifeBatch(16),townCat={x:79,z:14,yaw:0,leg:0,mode:'wandering',linger:0,lastX:0,lastZ:0,night:false,retreat:0};
+const catWalk=[[80,14],[94,16],[96,-10],[96,-16],[96,-10],[80,-10],[80,0]];
+function advanceCat(dt){const a=townCat,h=worldSeconds/50,night=h<6||h>=18,t=worldDawns*1200+worldSeconds,d=Math.hypot(actor.position.x-a.x,actor.position.z-a.z),still=Math.hypot(actor.position.x-a.lastX,actor.position.z-a.lastZ)<.025;
+ a.lastX=actor.position.x;a.lastZ=actor.position.z;a.linger=!inInn&&d<4&&still?a.linger+dt:0;a.retreat=Math.max(0,a.retreat-dt);
+ if(night!==a.night){a.night=night;if(night)a.leg=a.x>87?4:5;else a.leg=6;}
+ let target=catWalk[a.leg];a.mode='wandering';
+ if(!inInn&&d<1.25&&a.linger<2){a.mode='looking up';a.yaw=Math.atan2(actor.position.x-a.x,actor.position.z-a.z);a.retreat=1;}
+ else if(a.linger>8){a.mode='settled nearby';}
+ else if(a.linger>2){a.mode='watching';a.yaw=Math.atan2(actor.position.x-a.x,actor.position.z-a.z);}
+ else if(night&&a.leg===5&&Math.hypot(a.x-80,a.z+10)<.2){a.mode='sleeping';}
+ else if(!night&&Math.floor(t/24)%4===0){a.mode='napping';}
+ else {const p={position:new THREE.Vector3(a.x,terrainHeight(a.x,a.z),a.z),userData:{}};if(routineMove(p,target,dt,.43)){if(night){if(a.leg===4)a.leg=5;}else a.leg=(a.leg+1)%catWalk.length;}a.x=p.position.x;a.z=p.position.z;if(p.userData.facing!==undefined)a.yaw=p.userData.facing;}
+ const resting=['sleeping','napping','settled nearby'].includes(a.mode),sit=resting||a.mode==='watching',lift=resting?.2:sit?.36:.37,color=0x726d60;let n=0;
+ n=lifeBox(catBatch,n,a,0,lift,0,.27,resting?.23:.3,sit?.4:.64,color);
+ n=lifeBox(catBatch,n,a,0,lift+(resting?.08:.2),sit?.19:.3,.26,.24,.24,color);
+ for(const s of [-1,1]){n=lifeBox(catBatch,n,a,s*.09,lift+(resting?.22:.37),sit?.18:.3,.085,.13,.09,0x615b52,Math.sin(t*.7)*.08);n=lifeBox(catBatch,n,a,s*.07,lift+(resting?.1:.22),(sit?.19:.3)+.125,.035,.035,.025,0xc7ba86);if(!resting)for(const z of [-.22,.22])n=lifeBox(catBatch,n,a,s*.1,.15,z,.065,.28,.075,color);}
+ n=lifeBox(catBatch,n,a,Math.sin(t*1.8)*.1,lift+.1,-.42,.07,.09,.48,0x615b52,Math.sin(t)*.18);catBatch.count=n;catBatch.instanceMatrix.needsUpdate=true;catBatch.instanceColor.needsUpdate=true;
+}
+advanceCat(0);
+export function livingTownReport(){return {farm:farmAnimals.map(a=>({...a})),keeper:{...shoreKeeper},cat:{...townCat},routines:routinePeople.map((r,i)=>({role:i?'patron '+i:'innkeeper',outside:r.outside,leg:r.leg,returning:r.returning,position:r.g.getWorldPosition(new THREE.Vector3()).toArray()})),shop:shopKeeper.position.toArray(),hour:worldSeconds/50,terrain:terrainPlacementReport(),issues:[...economyIssues]};}
+export function livingTownSmoke(){
+ const saved={time:worldSeconds,day:worldDawns,p:actor.position.clone(),inside:inInn,kind:interiorKind,yaw:view.yaw,pitch:view.pitch,dist:view.distance,target:view.targetDistance},out={transitions:[],farmBounds:true,clipping:[],rumors:[],cat:[],performance:[],fence:[]};
+ try{inInn=false;actor.position.set(80,0,50);const seen=new Set();
+ for(let day=0;day<3;day++)for(let sec=0;sec<1200;sec+=.5){worldSeconds=sec;worldDawns=day;advanceFarm(.5);advanceRoutines(.5);advanceKeeper(.5);advanceCat(.5);
+ if(farmAnimals.some(a=>a.x<32||a.x>38||a.z<-5||a.z>5))out.farmBounds=false;
+ for(const [i,r] of routinePeople.entries())if(r.outside&&squareSolids.some(b=>Math.abs(r.g.position.x-80-b.x)<b.w/2+.2&&Math.abs(r.g.position.z-b.z)<b.d/2+.2))out.clipping.push({day,sec,i});
+ if(sec%50===0){const rep=livingTownReport();out.transitions.push({day,hour:sec/50,farm:rep.farm.map(a=>({kind:a.kind,mode:a.mode,x:a.x,z:a.z})),routines:rep.routines,shop:rep.shop,keeper:rep.keeper,cat:rep.cat});}
+ }
+ worldSeconds=600;for(let s=0;s<100;s++){advanceRoutines(1);advanceFarm(1);}inInn=false;
+ for(let i=0;i<patrons.length;i++){const p=patrons[i].getWorldPosition(new THREE.Vector3());actor.position.copy(p);rumorVisit.clear();rumorWait=0;rumorLife=0;advanceRumors(.1);out.rumors.push({i,position:p.toArray(),text:rumorText.textContent,wait:rumorWait});}
+ actor.position.set(townCat.x+2,0,townCat.z);for(let i=0;i<100;i++)advanceCat(.05);out.cat.push({test:'watch',...townCat});for(let i=0;i<100;i++)advanceCat(.05);out.cat.push({test:'settle',...townCat});actor.position.set(townCat.x+.5,0,townCat.z);advanceCat(.05);out.cat.push({test:'close',...townCat});actor.position.set(80,0,50);worldSeconds=1100;for(let i=0;i<1500;i++)advanceCat(.05);out.cat.push({test:'night',...townCat});
+ for(const [x,z,dx,dz] of [[30,0,1,0],[40,0,-1,0],[35,-7,0,1],[35,7,0,-1]]){actor.position.set(x,playerGround(x,z),z);for(let i=0;i<20;i++)simulate(new THREE.Vector3(dx,0,dz),true,.05);out.fence.push(actor.position.toArray());}
+ view.yaw=0;view.pitch=.3;view.distance=18;view.targetDistance=18;
+ for(const seconds of [600,1100]){worldSeconds=seconds;advanceFarm(0);advanceKeeper(0);advanceCat(0);for(const [stage,x,z,kind] of [['inn',-43.2,-6.5,'inn'],['chamber',120,4,'ruin'],['bridge',163,-140],['harbor',550,28],['marsh approach',550,490],['south road',80,160],['clearing',80,320],['square',80,0],['tavern',40,2,'tavern']]){inInn=!!kind;interiorKind=kind||'inn';actor.position.set(x,kind?0:playerGround(x,z),z);squareAtmosphere();updateView(1);squareAtmosphere();renderer.render(scene,camera);const calls=renderer.info.render.calls;const objects=[farmBatch,keeperBatch,catBatch,...routinePeople.filter(r=>r.outside).map(r=>r.g)],vis=objects.map(o=>o.visible);objects.forEach(o=>o.visible=false);renderer.render(scene,camera);const withoutLife=renderer.info.render.calls;objects.forEach((o,i)=>o.visible=vis[i]);out.performance.push({hour:seconds/50,stage,calls,withoutLife,delta:calls-withoutLife});}}
+ out.terrain=terrainPlacementReport();out.shadows=renderer.shadowMap.enabled;out.issues=[...economyIssues];console.info('LIVING_TOWN_SMOKE',JSON.stringify(out));return out;
+ }finally{worldSeconds=saved.time;worldDawns=saved.day;actor.position.copy(saved.p);inInn=saved.inside;interiorKind=saved.kind;view.yaw=saved.yaw;view.pitch=saved.pitch;view.distance=saved.dist;view.targetDistance=saved.target;rumorVisit.clear();rumorLife=0;rumorText.textContent='';squareAtmosphere();}
+}
