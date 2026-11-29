@@ -60,7 +60,7 @@ document.documentElement.dataset.reduceMotion=String(settings.reduceMotion);
 const SAVE_KEY='reltak.rest',SAVE_VERSION=2;
 function readRest(){try{const s=JSON.parse(localStorage.getItem(SAVE_KEY));
  const integer=(v,max)=>Number.isSafeInteger(v)&&v>=0&&v<=max;
- if(!s||![1,SAVE_VERSION].includes(s.version)||!integer(s.day,1000000)||s.moon!==(5+s.day)%8||s.seconds!==400||
+ if(!s||s.version!==SAVE_VERSION||!integer(s.day,1000000)||s.moon!==(5+s.day)%8||s.seconds!==400||
  !Array.isArray(s.position)||s.position.length!==3||s.position.some((v,i)=>v!==[-43.2,0,-6.5][i])||
  !Number.isFinite(s.hp)||s.hp<=0||s.focus!==2||!integer(s.gold,Number.MAX_SAFE_INTEGER)||!integer(s.beads,Number.MAX_SAFE_INTEGER)||
  typeof s.lantern?.owned!=='boolean'||typeof s.lantern?.raised!=='boolean'||s.lantern.raised&&!s.lantern.owned||
@@ -68,9 +68,7 @@ function readRest(){try{const s=JSON.parse(localStorage.getItem(SAVE_KEY));
  (!s.bounty.accepted&&(s.bounty.kills!==0||s.bounty.claimed))||(s.bounty.claimed&&s.bounty.kills!==5)||
  !['Warrior','Ranger','Mage'].includes(s.character?.class)||!['Human','Elf','Orc'].includes(s.character?.race)||
  !Array.isArray(s.camp)||s.camp.length||!Array.isArray(s.combat)||!s.combat.every(k=>Number.isInteger(k)&&k>=1&&k<=9))return null;
- if(s.version===1)s.survival={fires:[0,0,0]};
  if(!s.survival||!Array.isArray(s.survival.fires)||s.survival.fires.length!==3||s.survival.fires.some(v=>!Number.isFinite(v)||v<0))return null;
- if(s.version===1)s.survival.supplies={berries:0,roots:0,mushrooms:0,fish:0};
  if(!s.survival.supplies||['berries','roots','mushrooms','fish'].some(k=>!integer(s.survival.supplies[k],Number.MAX_SAFE_INTEGER)))return null;
  return s;
  }catch{return null;}}
@@ -2012,3 +2010,7 @@ export function livingTownSmoke(){
 
 // Start the optional shop commute at its existing counter, including after Continue.
 shopKeeper.userData.commutingOpen=true;shopKeeper.userData.leg=0;
+
+// Deterministic runtime evidence, separate from player-facing controls.
+export function survivalInitialRest(){return {accepted:!!continuedRest,loaded:continuedRest?JSON.parse(JSON.stringify(continuedRest)):null,current:persistenceReport()};}
+export async function survivalExtendedSmoke(){await ready;cancelAnimationFrame(frame);const saved={state:restState(),p:actor.position.clone(),inside:inInn,kind:interiorKind,hp:playerHP,focus},out={};try{inInn=false;resting=false;playerDead=false;worldSeconds=1100;worldDawns=0;out.night=[];for(const f of fires){actor.position.set(f.x,terrainHeight(f.x,f.z),f.z);f.until=0;advanceSurvival(0);squareAtmosphere();const before={light:daylightReport().relativeLight,sky:nightSky.visible,aurora:auroraBands.visible,alpha:auroraUniforms.opacity.value};toggleFire(f);advanceSurvival(0);squareAtmosphere();const after={light:daylightReport().relativeLight,sky:nightSky.visible,aurora:auroraBands.visible,alpha:auroraUniforms.opacity.value,localIntensity:f.light.intensity,range:f.light.distance,shadow:f.light.castShadow};const gains=[];for(const d of [0,11,23]){actor.position.x=f.x+d;advanceFires();gains.push({distance:d,target:f.gain,audioGain:f.audio?.gain.gain.value??null});}out.night.push({x:f.x,z:f.z,before,after,gains,audio:!!f.audio,context:ambience?.context.state||'unavailable'});}out.nodes={count:forageNodes.length,byKind:Object.fromEntries(['berries','roots','mushrooms'].map(k=>[k,forageNodes.filter(n=>n.kind===k).length])),marshNodes:forageNodes.filter(n=>n.x>260&&n.z>300).length};out.realCast={};const s=fishingSites[0];actor.position.set(s.x,terrainHeight(s.x,s.z),s.z);fishingCast=null;const start=performance.now(),before=supplies.fish,statsBefore={...fishingStats};castFish(s);const samples=[];let last=start;await new Promise(resolve=>{const timer=setInterval(()=>{const now=performance.now(),dt=(now-last)/1000;last=now;ambientClock+=dt;advanceFishing(dt);if(samples.length<3||!fishingCast)samples.push({elapsed:(now-start)/1000,waiting:!!fishingCast,bobY:bobber.position.y,visible:bobber.visible});if(!fishingCast){clearInterval(timer);resolve();}},100);});out.realCast={elapsed:(performance.now()-start)/1000,delta:supplies.fish-before,statsBefore,statsAfter:{...fishingStats},samples};const sampleBefore={...fishingStats},fishBefore=supplies.fish;for(let i=0;i<120;i++){const spot=fishingSites[i%3];actor.position.set(spot.x,terrainHeight(spot.x,spot.z),spot.z);castFish(spot);advanceFishing(8.01);}out.casts={count:120,nothing:fishingStats.nothing-sampleBefore.nothing,small:fishingStats.small-sampleBefore.small,better:fishingStats.better-sampleBefore.better,fishDelta:supplies.fish-fishBefore};actor.position.set(s.x,terrainHeight(s.x,s.z),s.z);castFish(s);actor.position.x+=5;const cancelled=fishingStats.cancelled;advanceFishing(.1);out.cancelled=fishingStats.cancelled===cancelled+1;out.terrain=terrainPlacementReport();out.shadows=renderer.shadowMap.enabled;out.audioFallback=createAmbience(null)===null;out.issues=[...economyIssues];return out;}finally{fishingCast=null;bobber.visible=false;restoreRest(saved.state);actor.position.copy(saved.p);inInn=saved.inside;interiorKind=saved.kind;playerHP=saved.hp;focus=saved.focus;updateBars();squareAtmosphere();advanceSurvival(0);}}
