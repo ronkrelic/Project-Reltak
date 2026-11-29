@@ -297,7 +297,7 @@ function exteriorSurface(geometry,color,name,instanced=false){
  if(!exteriorMaterials.has(key)){
   const material=new THREE.MeshStandardMaterial({color,roughness:name==='town-cobblestones'?1:.95});
   const texture=surfaceLoader.load('assets/textures/painted/'+name+'.jpg',()=>{
-   material.map=texture;material.color.setHex(color);material.needsUpdate=true;log('ASSET','Texture ready: '+name);
+   material.map=texture;material.color.setHex([0xd0c1ad,0xbeb5a7,0xb9ad98,0xc5b99f,0xb2aea5,0xaaa09a,0xb0a59e,0xa5a098,0x9d9992,0x8e887d].includes(color)?color:0xffffff);material.needsUpdate=true;log('ASSET','Texture ready: '+name);
   },undefined,()=>{log('ASSET','Texture unavailable; keeping procedural exterior: '+name);});
   texture.colorSpace=THREE.SRGBColorSpace;texture.wrapS=texture.wrapT=THREE.RepeatWrapping;
   texture.anisotropy=Math.min(8,renderer.capabilities.getMaxAnisotropy());
@@ -1039,10 +1039,10 @@ const townBuildings=[
  {type:'inn',x:55,z:-20,w:14,d:16,h:3.4,rotation:0,roof:'hipped',stone:.65,pitch:.48},
  {type:'smithy',x:105,z:-25,w:9,d:9,h:3.6,rotation:.06,roof:'gabled',stone:1.7,pitch:.56},
  {type:'stable',x:116,z:0,w:9,d:12,h:3.3,rotation:-.04,roof:'gabled',stone:.55,pitch:.38},
- {type:'granary',x:45,z:3,w:8,d:10,h:5.2,rotation:.04,roof:'gabled',stone:1.2,pitch:.65},
- {type:'shop',x:57,z:7,w:8,d:8,h:3.6,rotation:Math.PI,roof:'hipped',stone:.6,pitch:.4},
+ {type:'granary',x:45,z:0,w:8,d:10,h:5.2,rotation:.04,roof:'gabled',stone:1.2,pitch:.65},
+ {type:'shop',x:57,z:7,w:8,d:8,h:3.6,rotation:Math.PI,roof:'hipped',stone:0,pitch:.4},
  {type:'chapel',x:80,z:-34,w:10,d:10,h:5,rotation:0,roof:'gabled',stone:3.1,pitch:.72},
- {type:'house',x:99,z:-40,w:7,d:8,h:4.1,rotation:-.05,roof:'hipped',stone:.55,pitch:.62},
+ {type:'house',x:99,z:-40,w:7,d:8,h:4.1,rotation:-.05,roof:'hipped',stone:0,pitch:.62},
  {type:'house',x:59,z:-40,w:8,d:7,h:5.1,rotation:.08,roof:'gabled',stone:2.6,pitch:.67},
  {type:'house',x:119,z:-40,w:7,d:9,h:3.6,rotation:Math.PI/2-.04,roof:'gabled',stone:.7,pitch:.5}
 ];
@@ -1054,7 +1054,7 @@ for(const [index,b] of townBuildings.entries()){
  const tint=[0xd0c1ad,0xbeb5a7,0xb9ad98,0xc5b99f][index%4];
  const box=(x,y,z,w,h,d,color,paint=null)=>{const geo=new THREE.BoxGeometry(w,h,d),m=new THREE.Mesh(geo,paint?exteriorSurface(geo,color,paint):new THREE.MeshStandardMaterial({color,roughness:.95}));m.position.set(x,y,z);m.castShadow=true;m.receiveShadow=true;root.add(m);return m;};
  box(0,b.h/2,0,b.w,b.h,b.d,tint,'exterior-plaster-timber');
- box(0,b.stone/2,0,b.w+.08,b.stone,b.d+.08,0xb2aea5,'interior-stone-wall');
+ if(b.stone)box(0,b.stone/2,0,b.w+.08,b.stone,b.d+.08,0xb2aea5,'interior-stone-wall');
  for(const z of [-b.d/2-.06,b.d/2+.06]){
   for(const x of [-b.w/2+.12,0,b.w/2-.12])box(x,b.h/2,z,.17,b.h,.15,0x49372b);
   for(const y of [b.stone,b.h-.08])box(0,y,z,b.w,.17,.18,0x49372b);
@@ -1105,9 +1105,9 @@ export function townInteriorSmoke(){
  const row=stage=>{squareAtmosphere();updateView(1);renderer.render(scene,camera);rows.push({stage,location:inInn?interiorKind:'outdoors',position:actor.position.toArray(),drawCalls:renderer.info.render.calls,triangles:renderer.info.render.triangles});};
  const walkTo=(x,z)=>{for(let i=0;i<600;i++){const dx=x-actor.position.x,dz=z-actor.position.z;if(Math.hypot(dx,dz)<.12)return true;const before=actor.position.clone(),wasInside=inInn;simulate(new THREE.Vector3(dx,0,dz).normalize(),false,Math.min(.04,Math.hypot(dx,dz)/WALK_SPEED));if(wasInside!==inInn)return true;if(!inInn)maxGroundError=Math.max(maxGroundError,Math.abs(actor.position.y-terrainHeight(actor.position.x,actor.position.z)));if(actor.position.distanceTo(before)<1e-7){errors.push({blocked:[x,z],at:actor.position.toArray()});return false;}}errors.push({timeout:[x,z]});return false;};
  inInn=true;interiorKind='inn';actor.position.set(...innSpawn);worldEvents.length=0;row('inn bedroom spawn');
- walkTo(-40,-6.5);walkTo(-40,-2);walkTo(-43.2,-2);row('second bedroom');walkTo(-40,-2);walkTo(-40,2.5);walkTo(-43.2,2.5);row('third bedroom');walkTo(-40,2.5);walkTo(-40,6.7);walkTo(-37.6,6.7);row('front desk foyer');walkTo(-40,6.7);walkTo(-40,10.4);row('inn exit fade');
+ walkTo(-40,-6.5);walkTo(-40,-2);walkTo(-43.2,-2);row('second bedroom');walkTo(-40,-2);walkTo(-40,2.5);walkTo(-43.2,2.5);row('third bedroom');walkTo(-40,2.5);walkTo(-40,6.7);walkTo(-37.6,6.7);row('front desk foyer');walkTo(-40,6.7);walkTo(-40,10.6);row('inn exit fade');
  walkTo(64,-10.6);walkTo(64,-20);walkTo(80,-20);walkTo(80,-18.7);walkTo(87.5,-18.7);walkTo(87.5,-10.6);walkTo(80,-10.6);walkTo(80,-12);row('tavern entry fade');
- if(inInn&&interiorKind==='tavern'){walkTo(40,4.8);walkTo(41.5,4.8);walkTo(41.5,0);row('drinking area');walkTo(40,0);walkTo(40,-1.4);walkTo(36.5,-1.4);row('near bar');walkTo(40,-1.4);walkTo(40,1.75);walkTo(35.8,1.75);row('near hearth');walkTo(40,1.75);walkTo(40,7.5);row('tavern exit fade');}
+ if(inInn&&interiorKind==='tavern'){walkTo(40,4.8);walkTo(41.5,4.8);walkTo(41.5,0);row('drinking area');walkTo(40,0);walkTo(40,-1.4);walkTo(36.5,-1.4);row('near bar');walkTo(40,-1.4);walkTo(40,1.75);walkTo(35.8,1.75);row('near hearth');walkTo(40,1.75);walkTo(40,7.7);row('tavern exit fade');}
  const report={rows,errors,maxGroundError,doorEvents:worldEvents.filter(e=>e.type==='door').length,layout:townLayoutReport()};console.info('TOWN_SMOKE',JSON.stringify(report));return report;
 }
 
