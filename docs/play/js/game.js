@@ -97,7 +97,10 @@ function rawHeight(x,z){
  const marsh=smooth((x-260)/160)*smooth((z-300)/170);h=h*(1-marsh)+(.4+waves*.12)*marsh;
  const coast=smooth((x-530)/110);h=h*(1-coast)-9*coast;
  const rd=riverDistance(x,z);h=h*(1-smooth((22-rd)/13))-5*smooth((22-rd)/13);
- const town=1-smooth((Math.max(Math.abs(x-80)/1.1,Math.abs(z))-29)/30);h*=1-town;
+ const originalTown=1-smooth((Math.max(Math.abs(x-80)/1.1,Math.abs(z))-29)/30);
+ // Extend only the northern town reserve; the southern fields and road keep their terrain.
+ const expansion=(1-smooth((Math.abs(x-80)-48)/16))*(1-smooth((Math.abs(z+18)-32)/12));
+ h*=1-Math.max(originalTown,expansion);
  const clearing=1-smooth((Math.hypot(x-80,z-320)-23)/24);h=h*(1-clearing)+2*clearing;
  return h;
 }
@@ -154,7 +157,7 @@ function outdoorMove(direction,speed,dt){
  const x=p.x+direction.x*speed*dt;if(valid(x,p.z))p.x=x;
  const z=p.z+direction.z*speed*dt;if(valid(p.x,z))p.z=z;
  if(!jumpAirborne)p.y=terrainHeight(p.x,p.z);
- if(p.z<-11.8&&p.z>-13&&Math.abs(p.x-80)<1.25){doorFade();inInn=true;inSquare=false;p.set(40,0,6.8);view.anchor.copy(p).y+=CAMERA_HEAD_HEIGHT;log('SESSION','Inside the inn.');}
+ for(const door of townDoors)if(Math.hypot(p.x-door.outside[0],p.z-door.outside[1])<.85){enterInterior(door.kind);break;}
 }
 function resetEnemyHome(enemy){enemy.aggro=false;enemy.state='idle';enemy.attackT=0;enemy.attackHit=false;enemy.group.position.set(enemy.home.x,terrainHeight(enemy.home.x,enemy.home.z),enemy.home.z);playGoblin('idle',enemy);}
 function settleEnemy(enemy){const p=enemy.group.position;if(townDistance(p.x,p.z)<TOWN_SAFE_RADIUS||terrainHeight(p.x,p.z)<=-.65)resetEnemyHome(enemy);p.y=terrainHeight(p.x,p.z);}
@@ -203,65 +206,37 @@ function innSurface(geometry,color){
  uv.needsUpdate=true;return surfaceMaterials.get(name);
 }
 
-// The inn: roofless, complete walls; dimensions in metres, no place names.
-const innRoot=new THREE.Group(),innUpper=new THREE.Group(),innWalls=[],innSolids=[];
-innRoot.position.x=40;scene.add(innRoot);innRoot.add(innUpper);
-let inInn=true;const innAssets=[];
-function innBox(x,y,z,w,h,d,color,group=innRoot,solid=false){
- const geometry=new THREE.BoxGeometry(w,h,d);
- const m=new THREE.Mesh(geometry,innSurface(geometry,color));
+// Two independent single-storey interiors. Local metres, complete collision walls.
+const innRoot=new THREE.Group(),tavernRoot=new THREE.Group(),innWalls=[],innSolids=[];
+innRoot.position.x=-40;tavernRoot.position.x=40;scene.add(innRoot,tavernRoot);
+let inInn=true,interiorKind='inn';const innAssets=[];
+let furnishingRoot=tavernRoot;
+function innBox(x,y,z,w,h,d,color,group=furnishingRoot,solid=false){
+ const geometry=new THREE.BoxGeometry(w,h,d),m=new THREE.Mesh(geometry,innSurface(geometry,color));
  m.position.set(x,y,z);group.add(m);
- if(solid)innSolids.push({x,z,w,d,y:y-h/2,top:y+h/2});return m;
+ if(solid)innSolids.push({kind:group===innRoot?'inn':'tavern',x,z,w,d,y:y-h/2,top:y+h/2});return m;
 }
-function innWall(x,y,z,w,h,d,group=innRoot){const m=innBox(x,y,z,w,h,d,0x343039,group,true);innWalls.push(m);return m;}
-function innLamp(x,y,z,color=0xffb36a,power=16){const light=new THREE.PointLight(color,power,8,2);light.position.set(x,y,z);innRoot.add(light);return light;}
+function innWall(x,y,z,w,h,d,group=furnishingRoot){const m=innBox(x,y,z,w,h,d,0x343039,group,true);innWalls.push(m);return m;}
+function innLamp(x,y,z,color=0xffb36a,power=16){const light=new THREE.PointLight(color,power,8,2);light.position.set(x,y,z);furnishingRoot.add(light);return light;}
 function innProp(file,x,y,z,height,turn=0,w=.9,d=.9){
+ const group=furnishingRoot;
  innAssets.push(async()=>{const gltf=await loader.loadAsync('assets/environment/dungeon/'+file+'.gltf');
- const g=new THREE.Group();g.add(fit(gltf.scene.clone(true),height));g.position.set(x,y,z);g.rotation.y=turn;
- (y>=3?innUpper:innRoot).add(g);});
- innSolids.push({x,z,w,d,y,top:y+height});
+ const g=new THREE.Group();g.add(fit(gltf.scene.clone(true),height));g.position.set(x,y,z);g.rotation.y=turn;group.add(g);});
+ innSolids.push({kind:group===innRoot?'inn':'tavern',x,z,w,d,y,top:y+height});
 }
-// Keep oak above the world plane (y=0), avoiding coplanar teal ground bleed.
-innBox(0,-.13,0,12,.3,12,0x3a3030);
-// Local stone apron only: do not change terrain elsewhere in the world.
-for(const x of [-7,7])innBox(x,-.045,0,2,.1,16,0x56505a);
-for(const z of [-7,7])innBox(0,-.045,z,12,.1,2,0x56505a);
-innBox(-1.5,3.05,0,9,.3,12,0x47372f,innUpper);
-innBox(4.5,3.05,-5,3,.3,2,0x47372f,innUpper);
-for(let i=0;i<16;i++){const h=3.2*(16-i)/16;innBox(4.4,h/2,-3.75+i*.5,2.5,h,.5,0x594435);}
-for(const [y,h] of [[1.6,3.2],[4.9,3.4]]){
- const g=innRoot;
- innWall(-6,y,0,.25,h,12,g);innWall(6,y,0,.25,h,12,g);
- innWall(0,y,-6,12,h,.25,g);
- if(y<3){innWall(-3.7,y,6,4.6,h,.25,g);innWall(3.7,y,6,4.6,h,.25,g);innBox(0,2.85,6,2.8,.3,.3,0x563b2d);}
- else innWall(0,y,6,12,h,.25,g);
- for(const z of [-5.8,5.8])for(const x of [-5.8,0,5.8]){
-  if(z>0&&x===0&&y<3)continue; // Keep the doorway open.
-  innBox(x,y,z,.22,h,.3,0x231c21,g);
- }
+function roomShell(w,d){
+ innBox(0,-.15,0,w,.3,d,0x3a3030);
+ for(const x of [-w/2,w/2])innWall(x,1.6,0,.24,3.2,d);
+ innWall(0,1.6,-d/2,w,3.2,.24);
+ for(const side of [-1,1])innWall(side*(w/4+.65),1.6,d/2,w/2-1.3,3.2,.24);
+ innBox(0,3,d/2,2.6,.4,.28,0x563b2d);
+ for(const x of [-w/2,w/2])innBox(x,3.2,0,.3,.2,d,0x231c21);
+ innBox(0,3.2,-d/2,w,.2,.3,0x231c21);
+ innBox(0,-.08,d/2+.6,2.6,.16,1.5,0x56505a);
 }
-// Matching oak sills, floor band and top caps close the half-timbered frame.
-for(const y of [.15,3.1,6.5]){
- for(const x of [-5.8,5.8])innBox(x,y,0,.3,.22,12,0x231c21);
- innBox(0,y,-5.8,12,.22,.3,0x231c21);
- if(y<1)for(const x of [-3.7,3.7])innBox(x,y,5.8,4.6,.22,.3,0x231c21);
- else innBox(0,y,5.8,12,.22,.3,0x231c21);
-}
-// Oak fascia seals the exposed slab edge around the stairwell.
-innBox(3,3.05,1,.12,.3,10,0x47372f,innUpper);
-innBox(4.5,3.05,-4,3,.3,.12,0x47372f,innUpper);
-// Bedroom door into a short landing; the stairwell is open to the common room.
-innWall(1,4.7,-3.5,.18,3,5,innUpper);innWall(1,4.7,3,.18,3,6,innUpper);
-innBox(1,6,-.5,.26,.3,1,0x684b34,innUpper);
-// Closed oak shutters cover the inset; no bright pane or window light.
-for(const z of [-2.42,-1.58])innBox(-5.78,4.9,z,.12,1.5,.84,0x392b2b,innUpper);
-innProp('bed_decorated',-3.9,3.2,-3.3,1.05,0,1.7,2.8);
-innProp('chest',-4.6,3.2,1,.7,0,1.3,.8);
-innProp('table_small',-3.8,3.2,4.7,.85,0,1.3,.8);
-const basin=new THREE.Mesh(new THREE.TorusGeometry(.3,.08,8,20),new THREE.MeshStandardMaterial({color:0xaaa698}));basin.rotation.x=Math.PI/2;basin.position.set(-3.8,4.1,4.7);innUpper.add(basin);
-innBox(-2,3.215,0,2.8,.025,3.2,0x5e2734,innUpper);
+roomShell(12,12);
 // Bar, shelves, bottles and three seating clusters leave a clear central aisle.
-innBox(-3.9,.6,-3.5,3.3,1.2,.8,0x4d302b,innRoot,true);
+innBox(-3.9,.6,-3.5,3.3,1.2,.8,0x4d302b,tavernRoot,true);
 innBox(-3.9,1.24,-3.5,3.6,.12,1,0x77523c);
 // This is a low wall shelf, not a tall bookcase: native size is 2 x .45 x .5.
 // Height-only fitting to 2.3m made it 10.22m wide and spill through the wall.
@@ -274,25 +249,55 @@ for(const [x,z] of [[-3,0],[-3,3.5],[1,-2.4]]){
 }
 innProp('barrel_large',5,0,-5,1.1);innProp('barrel_small_stack',4,0,-5,1.2);
 // Built masonry hearth and flames: architectural geometry, not a borrowed building sprite.
-innBox(-5.45,.14,2.2,1,.28,2.3,0x56505a,innRoot,true);
-for(const z of [1.2,3.2])innBox(-5.45,1,z,1,1.8,.3,0x4a444d,innRoot,true);
+innBox(-5.45,.14,2.2,1,.28,2.3,0x56505a,tavernRoot,true);
+for(const z of [1.2,3.2])innBox(-5.45,1,z,1,1.8,.3,0x4a444d,tavernRoot,true);
 innBox(-5.45,1.9,2.2,1.2,.3,2.5,0x69616a);
-for(let i=0;i<5;i++){const f=new THREE.Mesh(new THREE.ConeGeometry(.14,.5+i%2*.25,6),new THREE.MeshBasicMaterial({color:i%2?0xffd47d:0xf27436}));f.position.set(-5.2,.5,1.6+i*.3);innRoot.add(f);}
+for(let i=0;i<5;i++){const f=new THREE.Mesh(new THREE.ConeGeometry(.14,.5+i%2*.25,6),new THREE.MeshBasicMaterial({color:i%2?0xffd47d:0xf27436}));f.position.set(-5.2,.5,1.6+i*.3);tavernRoot.add(f);}
 const innFire=innLamp(-4.9,.9,2.2,0xff8a43,28);
 innBox(0,.012,2.2,1.8,.025,4,0x622e3a);
 innBox(0,-.04,7.1,3,.15,2.2,0x56505a);
+// Corner bench, stools and five private sleeping rooms are built from existing materials.
+innBox(4.6,.45,2.5,1.2,.9,3,0x4d302b,tavernRoot,true);
+innBox(5.15,1,2.5,.18,1.1,3,0x563b2d);
+for(const x of [-4.8,-3.8,-2.8])innProp('chair',x,0,-2.1,.85,Math.PI,.6,.6);
+furnishingRoot=innRoot;roomShell(16,18);
+// A 2.8m hallway opens into the southern foyer. Door openings are 1.4m wide.
+const bedRooms=[[-1,-6.5],[-1,-2],[-1,2.5],[1,-6.5],[1,-2]];
+for(const [side,z] of bedRooms){
+ for(const dz of [-1.55,1.55])innWall(side*1.5,1.6,z+dz,.2,3.2,1.4);
+ innBox(side*1.5,2.95,z,.25,.5,1.7,0x563b2d);
+ innWall(side*4.75,1.6,z+2.25,6.5,3.2,.2);
+ innProp('bed_decorated',side*6.3,0,z,1.05,0,1.6,2.7);
+ innBox(side*4.9,.38,z-1.3,.65,.76,.65,0x4d302b,innRoot,true);
+ // Inset luminous pane, oak mullion and sill give each room a window feel.
+ innBox(side*7.84,1.95,z,.06,1.3,1.25,0xb8c5b0);
+ innBox(side*7.78,1.95,z,.12,1.4,.08,0x231c21);
+ innBox(side*7.7,1.24,z,.4,.12,1.5,0x563b2d);
+ innLamp(side*5.5,2.65,z,0xffcd98,10);
+}
+// The unused south-east bay becomes the desk alcove, not a sixth bedroom.
+innBox(4.5,.55,5.2,3.4,1.1,1,0x4d302b,innRoot,true);
+innBox(4.5,1.14,5.2,3.6,.1,1.15,0x77523c);
+innBox(4.3,1.23,5.2,.55,.08,.4,0x392b2b);
+innBox(4.3,1.275,5.2,.48,.015,.35,0xd7c49c);
+innBox(4.3,1.29,5.2,.025,.015,.35,0x684b34);
+innLamp(3.8,2.6,5.5);innLamp(0,2.8,-3);innLamp(0,2.8,3);
+furnishingRoot=tavernRoot;
+const townDoors=[{kind:'inn',outside:[55,-11.8],arrival:[55,-10.6],inside:[-40,0,9.4],exitZ:10.3},
+ {kind:'tavern',outside:[80,-12],arrival:[80,-10.7],inside:[40,0,6.8],exitZ:7.4}];
+function enterInterior(kind){const d=townDoors.find(d=>d.kind===kind);doorFade();interiorKind=kind;inInn=true;inSquare=false;jumpAirborne=false;jumpVelocity=0;actor.position.set(...d.inside);view.anchor.copy(actor.position).y+=CAMERA_HEAD_HEIGHT;log('SESSION','Inside the '+kind+'.');}
 // Exterior slice: neutral architecture, world-space collision, no camera assumptions.
 const squareRoot=new THREE.Group(),squareSolids=[],squareRoofs=[];
 squareRoot.position.x=80;scene.add(squareRoot);let inSquare=false;
 // Painted exterior maps: metres per full image, independent of the player's camera.
 const exteriorMaterials=new Map(),exteriorSurfaces=[];
-const exteriorTiles={'town-cobblestones':3,'exterior-plaster-timber':6,'roof-shingles':2};
+const exteriorTiles={'town-cobblestones':3,'exterior-plaster-timber':6,'roof-shingles':2,'interior-stone-wall':2};
 function exteriorSurface(geometry,color,name,instanced=false){
  const metres=exteriorTiles[name],key=name+':'+color;
  if(!exteriorMaterials.has(key)){
   const material=new THREE.MeshStandardMaterial({color,roughness:name==='town-cobblestones'?1:.95});
   const texture=surfaceLoader.load('assets/textures/painted/'+name+'.jpg',()=>{
-   material.map=texture;material.color.setHex(0xffffff);material.needsUpdate=true;log('ASSET','Texture ready: '+name);
+   material.map=texture;material.color.setHex(color);material.needsUpdate=true;log('ASSET','Texture ready: '+name);
   },undefined,()=>{log('ASSET','Texture unavailable; keeping procedural exterior: '+name);});
   texture.colorSpace=THREE.SRGBColorSpace;texture.wrapS=texture.wrapT=THREE.RepeatWrapping;
   texture.anisotropy=Math.min(8,renderer.capabilities.getMaxAnisotropy());
@@ -359,13 +364,13 @@ function squareBuilding(x,z,w,d,h,front=false){
  }
  squareBox(x+w*.3,h+.8,z-d*.22,.65,2,.7,0x625761);
 }
-// Inn frontage has an open doorway; its interior remains the original separate cutaway.
-squareBox(-4,2.7,-15,5,5.4,5,0x51444c,true,'exterior-plaster-timber');squareBox(4,2.7,-15,5,5.4,5,0x51444c,true,'exterior-plaster-timber');
-squareBox(0,4.05,-15,3,2.7,5,0x51444c,false,'exterior-plaster-timber');
+// The tavern occupies the original frontage, now one storey.
+for(const x of [-4,4])squareBox(x,1.65,-15,5,3.3,5,0x51444c,true,'exterior-plaster-timber');
+squareBox(0,2.95,-15,3,.7,5,0x51444c,false,'exterior-plaster-timber');
 squareBox(0,1.3,-17.4,3,2.6,.2,0x211e29);
-for(const x of [-6.4,-1.55,1.55,6.4])squareBox(x,2.7,-12.4,.2,5.4,.22,0x29242b);
-for(const x of [-4,4]){squareBox(x,3.8,-12.4,1.3,1.4,.15,0xc6b895);squareBox(x,3.8,-12.25,.1,1.4,.18,0x302832);}
-for(const side of [-1,1]){const r=squareBox(side*3.25,6.3,-15,7.5,.2,5.7,0x302e3c,false,'roof-shingles');r.rotation.z=-side*.4;squareRoofs.push(r);}
+for(const x of [-6.4,-1.55,1.55,6.4])squareBox(x,1.65,-12.4,.2,3.3,.22,0x29242b);
+for(const x of [-4,4]){squareBox(x,1.9,-12.4,1.3,1.2,.15,0xc6b895);squareBox(x,1.9,-12.25,.1,1.2,.18,0x302832);}
+for(const side of [-1,1]){const r=squareBox(side*3.25,4.15,-15,7.5,.2,5.7,0x302e3c,false,'roof-shingles');r.rotation.z=-side*.4;squareRoofs.push(r);}
 squareBox(0,.03,-11.8,3,.08,1.8,0x91858a);
 squareBuilding(-11,-7,6,6,5.2,true);squareBuilding(11,-6,6,7,5.8,true);
 squareBuilding(-10,9,7,6,4.8);squareBuilding(10,10,7,6,5.4);
@@ -406,39 +411,25 @@ const squareReady=Promise.all([['barrel_large',-8,4,1.1],['barrel_small_stack',8
 const morning=new THREE.DirectionalLight(0xffcb91,3);morning.position.set(55,12,-25);morning.target.position.set(80,0,0);scene.add(morning,morning.target);
 renderer.shadowMap.enabled=false;renderer.shadowMap.type=THREE.PCFShadowMap;morning.castShadow=true;
 morning.shadow.mapSize.set(1024,1024);Object.assign(morning.shadow.camera,{left:-28,right:28,top:28,bottom:-28,near:1,far:90});morning.shadow.bias=-.0005;morning.shadow.normalBias=.03;morning.shadow.radius=3;
-function squareEnter(z){doorFade();inInn=false;inSquare=false;actor.position.set(80,terrainHeight(80,z),z);view.anchor.copy(actor.position).y+=CAMERA_HEAD_HEIGHT;log('SESSION','Outside. The road continues south through the forest.');}
+function squareEnter(){const d=townDoors.find(d=>d.kind===interiorKind);doorFade();inInn=false;inSquare=false;actor.position.set(d.arrival[0],terrainHeight(...d.arrival),d.arrival[1]);view.anchor.copy(actor.position).y+=CAMERA_HEAD_HEIGHT;log('SESSION','Outside.');}
 function squareAtmosphere(){
- outdoor.visible=!inInn;squareRoot.visible=!inInn;morning.visible=!inInn;moon.visible=inInn;moonlight.visible=inInn;innRoot.visible=inInn;
+ outdoor.visible=!inInn;squareRoot.visible=!inInn;morning.visible=!inInn;moon.visible=inInn;moonlight.visible=inInn;
+ innRoot.visible=inInn&&interiorKind==='inn';tavernRoot.visible=inInn&&interiorKind==='tavern';
  scene.background.setHex(inInn?0x080f22:0xb9c4b4);scene.fog.color.copy(scene.background);
  scene.fog.near=inInn?22:100;scene.fog.far=inInn?85:1100;
  for(const roof of squareRoofs)roof.visible=true;
- for(const enemy of enemies)enemy.group.visible=!inInn;
 }
-
-actor.position.set(37.5,3.2,-.5);view.anchor.copy(actor.position).y+=CAMERA_HEAD_HEIGHT;
-function innBlocked(x,z,y){return innSolids.some(b=>y>=b.y-.1&&y<b.top-.15&&Math.abs(x-b.x)<b.w/2+.22&&Math.abs(z-b.z)<b.d/2+.22);}
+const innSpawn=[-43.2,0,-6.5];
+actor.position.set(...innSpawn);view.anchor.copy(actor.position).y+=CAMERA_HEAD_HEIGHT;
+function innBlocked(x,z,y){return innSolids.some(b=>b.kind===interiorKind&&y>=b.y-.1&&y<b.top-.15&&Math.abs(x-b.x)<b.w/2+.22&&Math.abs(z-b.z)<b.d/2+.22);}
 function innMove(direction,speed,dt){
- const p=actor.position,upper=p.y>3.05;
- const valid=(x,z)=>{
-  if(x<-5.6||x>5.6||z<-5.6||z>7.8)return false;
-  if(upper&&x>3&&z>4.1)return false;
-  return !innBlocked(x,z,p.y);
- };
- let x=p.x-40,z=p.z;
- const nx=x+direction.x*speed*dt;const crossStair=(x<=3&&nx>3||x>3&&nx<=3)&&p.y>.12&&z> -3.8;if(!crossStair&&valid(nx,z))x=nx;
+ const p=actor.position,d=townDoors.find(d=>d.kind===interiorKind),cx=d.inside[0],w=interiorKind==='inn'?8:6,depth=interiorKind==='inn'?9:6;
+ const valid=(x,z)=>Math.abs(x)<w-.38&&z> -depth+.38&&z<depth+1.8&&!innBlocked(x,z,0);
+ let x=p.x-cx,z=p.z;const nx=x+direction.x*speed*dt;if(valid(nx,z))x=nx;
  const nz=z+direction.z*speed*dt;if(valid(x,nz))z=nz;
- // The stair ramp is the walk surface; visible treads remain discrete.
- if(x>3&&z>=-4&&z<=4)p.y=3.2*(4-z)/8;
- else if(x>3&&z<-4)p.y=3.2;
- else if(p.y<.15)p.y=0;
- p.x=x+40;p.z=z;
- if(z>7.4){squareEnter(-10.7);}
+ p.set(cx+x,0,z);if(z>d.exitZ)squareEnter();
 }
-function innCutaway(time){
- innUpper.visible=inInn&&actor.position.y>2.9;
- // Walls remain complete at every view angle; only upstairs contents are hidden below.
- innFire.intensity=26+Math.sin(time*7)*2;
-}
+function innCutaway(time){innFire.intensity=26+Math.sin(time*7)*2;}
 const innReady=Promise.all(innAssets.map(fn=>fn()));
 
 // The duel. Everything here is game logic and staging; none of it knows the camera.
@@ -769,7 +760,7 @@ export const ready=(async()=>{
  spawnGoblin(goblinGltf,CREATURES.AshSlinger,{x:91,z:327});
  for(const spawn of NEAR_SPAWNS){if(terrainHeight(spawn.x,spawn.z)>-.65&&pathDistance(spawn.x,spawn.z)>6)spawnGoblin(goblinGltf,goblinData,spawn);}
  introTimer=setTimeout(dismiss,INTRO_SECONDS*1000);
- log('SESSION','You wake upstairs. Through the bedroom door, turn left along the landing to the stairs. The front door below leads to the square; the southern road leads to the clearing.');
+ log('SESSION','You wake in a room at the inn. The hallway leads south to the front desk and the door to the square.');
  return true;
 })().catch(error=>{document.getElementById('hint').textContent='The clearing could not load. Escape returns to title.';console.error('World load failed',error);return false;});
 const keys=new Set();let drag=null;
@@ -1042,22 +1033,100 @@ for(let tries=0;tries<24000&&grassCount<2400;tries++){
 bladeGeo.dispose();
 for(const [type,p] of detailParts){const material=new THREE.MeshStandardMaterial({color:p.color,roughness:1,side:type==='grass'?THREE.DoubleSide:THREE.FrontSide});
  const mesh=new THREE.InstancedMesh(p.geometry,material,p.matrices.length);p.matrices.forEach((m,i)=>mesh.setMatrixAt(i,m));mesh.userData.detailType=type;mesh.computeBoundingSphere();outdoor.add(mesh);detailMeshes.push(mesh);}
+
+// Nine additions in the reserved northern/western/eastern lanes; all dimensions are metres.
+const townBuildings=[
+ {type:'inn',x:55,z:-20,w:14,d:16,h:3.4,rotation:0,roof:'hipped',stone:.65,pitch:.48},
+ {type:'smithy',x:105,z:-25,w:9,d:9,h:3.6,rotation:.06,roof:'gabled',stone:1.7,pitch:.56},
+ {type:'stable',x:116,z:0,w:9,d:12,h:3.3,rotation:-.04,roof:'gabled',stone:.55,pitch:.38},
+ {type:'granary',x:45,z:3,w:8,d:10,h:5.2,rotation:.04,roof:'gabled',stone:1.2,pitch:.65},
+ {type:'shop',x:57,z:7,w:8,d:8,h:3.6,rotation:Math.PI,roof:'hipped',stone:.6,pitch:.4},
+ {type:'chapel',x:80,z:-34,w:10,d:10,h:5,rotation:0,roof:'gabled',stone:3.1,pitch:.72},
+ {type:'house',x:99,z:-40,w:7,d:8,h:4.1,rotation:-.05,roof:'hipped',stone:.55,pitch:.62},
+ {type:'house',x:59,z:-40,w:8,d:7,h:5.1,rotation:.08,roof:'gabled',stone:2.6,pitch:.67},
+ {type:'house',x:119,z:-40,w:7,d:9,h:3.6,rotation:Math.PI/2-.04,roof:'gabled',stone:.7,pitch:.5}
+];
+const buildingBaseline={meshes:squareRoot.children.filter(o=>o.isMesh).length,triangles:squareRoot.children.filter(o=>o.isMesh).reduce((n,o)=>n+(o.geometry.index?o.geometry.index.count:o.geometry.attributes.position.count)/3*(o.count||1),0)};
+function buildingCorners(b){const c=Math.cos(b.rotation),s=Math.sin(b.rotation);return [[-1,-1],[-1,1],[1,1],[1,-1]].map(([i,j])=>[b.x+i*b.w/2*c+j*b.d/2*s,b.z-i*b.w/2*s+j*b.d/2*c]);}
+for(const [index,b] of townBuildings.entries()){
+ const root=new THREE.Group();root.position.set(b.x-80,terrainHeight(b.x,b.z),b.z);root.rotation.y=b.rotation;squareRoot.add(root);b.baseY=root.position.y;
+ b.materials=['exterior-plaster-timber','roof-shingles','interior-stone-wall'];
+ const tint=[0xd0c1ad,0xbeb5a7,0xb9ad98,0xc5b99f][index%4];
+ const box=(x,y,z,w,h,d,color,paint=null)=>{const geo=new THREE.BoxGeometry(w,h,d),m=new THREE.Mesh(geo,paint?exteriorSurface(geo,color,paint):new THREE.MeshStandardMaterial({color,roughness:.95}));m.position.set(x,y,z);m.castShadow=true;m.receiveShadow=true;root.add(m);return m;};
+ box(0,b.h/2,0,b.w,b.h,b.d,tint,'exterior-plaster-timber');
+ box(0,b.stone/2,0,b.w+.08,b.stone,b.d+.08,0xb2aea5,'interior-stone-wall');
+ for(const z of [-b.d/2-.06,b.d/2+.06]){
+  for(const x of [-b.w/2+.12,0,b.w/2-.12])box(x,b.h/2,z,.17,b.h,.15,0x49372b);
+  for(const y of [b.stone,b.h-.08])box(0,y,z,b.w,.17,.18,0x49372b);
+ }
+ if(b.roof==='hipped'){
+  const geo=new THREE.ConeGeometry(1,1,4);geo.rotateY(Math.PI/4);geo.scale((b.w+.8)/Math.sqrt(2),b.w*b.pitch/2,(b.d+.8)/Math.sqrt(2));
+  const roof=new THREE.Mesh(geo,exteriorSurface(geo,0xaaa09a,'roof-shingles'));roof.position.y=b.h+b.w*b.pitch/4;root.add(roof);squareRoofs.push(roof);
+ }else{
+  const rise=b.w*b.pitch/2;
+  for(const side of [-1,1]){const roof=box(side*b.w/4,b.h+rise/2,0,Math.hypot(b.w/2,rise)+.5,.18,b.d+.8,0xb0a59e,'roof-shingles');roof.rotation.z=-side*Math.atan(b.pitch);squareRoofs.push(roof);}
+  for(const z of [-b.d/2,b.d/2]){
+   const geo=new THREE.BufferGeometry();geo.setAttribute('position',new THREE.Float32BufferAttribute([-b.w/2,b.h,z,b.w/2,b.h,z,0,b.h+rise,z],3));geo.setAttribute('uv',new THREE.Float32BufferAttribute([0,0,b.w/6,0,b.w/12,rise/6],2));geo.computeVertexNormals();
+   const mat=exteriorSurface(geo,tint,'exterior-plaster-timber').clone();mat.side=THREE.DoubleSide;root.add(new THREE.Mesh(geo,mat));
+  }
+ }
+ // One closed door per exterior; the inn uses the fade trigger on its threshold.
+ box(0,1.1,b.d/2+.12,1.5,2.2,.2,0x49372b);
+ box(0,.04,b.d/2+.55,2.7,.08,1.1,0xa5a098,'interior-stone-wall');
+ for(const x of [-b.w*.31,b.w*.31]){
+  box(x,2.05,b.d/2+.09,1.1,1.05,.12,0x3e4545);
+  box(x,2.05,b.d/2+.18,.09,1.15,.12,0x49372b);
+  box(x,1.5,b.d/2+.18,1.3,.12,.25,0x49372b);
+ }
+ if(b.type==='smithy'){box(2,b.h, -2,1.1,3,1.1,0x9d9992,'interior-stone-wall');box(-2,1,b.d/2+.22,1.5,1.6,.2,0x26292b);}
+ if(b.type==='stable')for(const x of [-2.7,2.7]){box(x,1.15,b.d/2+.14,1.9,2.3,.16,0x594839);box(x,1.35,b.d/2+.25,2,.12,.14,0x2c2925);}
+ if(b.type==='granary')for(const z of [-2.8,0,2.8])box(b.w/2+.08,3.5,z,.15,.45,1,0x3f352d);
+ if(b.type==='shop'){const awning=box(0,2.7,b.d/2+.7,5,.15,1.4,0x7b795b);awning.rotation.x=.12;}
+ if(b.type==='chapel'){for(const x of [-b.w/2,b.w/2])for(const z of [-3,3])box(x,1.5,z,.6,3,.8,0xa5a098,'interior-stone-wall');box(0,b.h+1.1,-2,1.2,1.8,1.2,0x8e887d,'interior-stone-wall');}
+ const corners=buildingCorners(b),xs=corners.map(p=>p[0]),zs=corners.map(p=>p[1]);
+ squareSolids.push({x:(Math.min(...xs)+Math.max(...xs))/2-80,z:(Math.min(...zs)+Math.max(...zs))/2,w:Math.max(...xs)-Math.min(...xs)+.2,d:Math.max(...zs)-Math.min(...zs)+.2});
+}
+for(const [x,z] of [[64,-20],[94,-28],[108,-9],[106,10],[49,-8],[70,-27],[90,-29],[109,-38]]){
+ const y=terrainHeight(x,z);squareBox(x-80,y+1.6,z,.13,3.2,.13,0x49372b);squareBox(x-80,y+3.15,z,.42,.55,.42,0x4d4334);
+ const lamp=new THREE.Mesh(new THREE.BoxGeometry(.26,.35,.26),squareGlow);lamp.position.set(x-80,y+3.15,z);squareRoot.add(lamp);
+ const light=new THREE.PointLight(0xffb767,7,8,2);light.position.copy(lamp.position);squareRoot.add(light);
+}
+const buildingAdded={meshes:0,triangles:0};squareRoot.traverse(o=>{if(o.isMesh){buildingAdded.meshes++;buildingAdded.triangles+=(o.geometry.index?o.geometry.index.count:o.geometry.attributes.position.count)/3*(o.count||1);}});buildingAdded.meshes-=buildingBaseline.meshes;buildingAdded.triangles-=buildingBaseline.triangles;
+export function townLayoutReport(){
+ const legacy=[{type:'tavern',x:80,z:-15,w:13,d:5,rotation:0},{type:'house',x:69,z:-7,w:6,d:6,rotation:0},{type:'house',x:91,z:-6,w:6,d:7,rotation:0},{type:'house',x:70,z:9,w:7,d:6,rotation:0},{type:'house',x:90,z:10,w:7,d:6,rotation:0}];
+ const all=[...legacy,...townBuildings],roads=[...roadSpecs,{id:'square-south',a:[80,12],b:[80,19]}];
+ // Conservative circumcircle certificates: a pass guarantees the entire rotated footprint clears each ribbon/segment.
+ const placements=all.map(b=>{const corners=buildingCorners(b),radius=Math.hypot(b.w,b.d)/2+.7;return {...b,corners,cornerHeightErrors:corners.map(([x,z])=>Math.abs((b.baseY??0)-terrainHeight(x,z))),roadMargin:Math.min(...roads.map(r=>segmentDistance(b.x,b.z,r.a,r.b)-radius-1.9)),fenceMargin:Math.min(...fenceRuns.map(f=>segmentDistance(b.x,b.z,f.a,f.b)-radius-.45))};});
+ const overlaps=[];for(let i=0;i<all.length;i++)for(let j=i+1;j<all.length;j++){const a=all[i],b=all[j],ca=buildingCorners(a),cb=buildingCorners(b),axes=[a.rotation,b.rotation].flatMap(r=>[[Math.cos(r),-Math.sin(r)],[Math.sin(r),Math.cos(r)]]);if(axes.every(([x,z])=>{const u=ca.map(p=>p[0]*x+p[1]*z),v=cb.map(p=>p[0]*x+p[1]*z);return Math.max(...u)>Math.min(...v)&&Math.max(...v)>Math.min(...u);}))overlaps.push([i,j]);}
+ return {placements,overlaps,doors:townDoors,spawn:innSpawn,added:buildingAdded,drawCalls:renderer.info.render.calls,triangles:renderer.info.render.triangles,terrainSettled:placements.every(b=>b.cornerHeightErrors.every(e=>e===0)),roadsClear:placements.every(b=>b.roadMargin>0),fencesAndGatesClear:placements.every(b=>b.fenceMargin>0)};
+}
+export function townInteriorSmoke(){
+ const rows=[],errors=[];let maxGroundError=0;
+ const row=stage=>{squareAtmosphere();updateView(1);renderer.render(scene,camera);rows.push({stage,location:inInn?interiorKind:'outdoors',position:actor.position.toArray(),drawCalls:renderer.info.render.calls,triangles:renderer.info.render.triangles});};
+ const walkTo=(x,z)=>{for(let i=0;i<600;i++){const dx=x-actor.position.x,dz=z-actor.position.z;if(Math.hypot(dx,dz)<.12)return true;const before=actor.position.clone();simulate(new THREE.Vector3(dx,0,dz).normalize(),false,Math.min(.04,Math.hypot(dx,dz)/WALK_SPEED));if(!inInn)maxGroundError=Math.max(maxGroundError,Math.abs(actor.position.y-terrainHeight(actor.position.x,actor.position.z)));if(actor.position.distanceTo(before)<1e-7){errors.push({blocked:[x,z],at:actor.position.toArray()});return false;}}errors.push({timeout:[x,z]});return false;};
+ inInn=true;interiorKind='inn';actor.position.set(...innSpawn);worldEvents.length=0;row('inn bedroom spawn');
+ walkTo(-40,-6.5);walkTo(-40,-2);walkTo(-43.2,-2);row('second bedroom');walkTo(-40,-2);walkTo(-40,2.5);walkTo(-43.2,2.5);row('third bedroom');walkTo(-40,2.5);walkTo(-40,6.7);walkTo(-37.6,6.7);row('front desk foyer');walkTo(-40,6.7);walkTo(-40,10.4);row('inn exit fade');
+ walkTo(64,-10.6);walkTo(64,-20);walkTo(80,-20);walkTo(80,-18.7);walkTo(87.5,-18.7);walkTo(87.5,-10.6);walkTo(80,-10.6);walkTo(80,-12);row('tavern entry fade');
+ if(inInn&&interiorKind==='tavern'){walkTo(40,4.8);walkTo(41.5,4.8);walkTo(41.5,0);row('drinking area');walkTo(40,0);walkTo(40,-1.4);walkTo(36.5,-1.4);row('near bar');walkTo(40,-1.4);walkTo(40,2);walkTo(35.8,2);row('near hearth');walkTo(40,2);walkTo(40,7.5);row('tavern exit fade');}
+ const report={rows,errors,maxGroundError,doorEvents:worldEvents.filter(e=>e.type==='door').length,layout:townLayoutReport()};console.info('TOWN_SMOKE',JSON.stringify(report));return report;
+}
+
 export function terrainDetailReport(){
  let maxRoadError=0;for(const m of roadMeshes){const p=m.geometry.attributes.position;for(let i=0;i<p.count;i++)maxRoadError=Math.max(maxRoadError,Math.abs(p.getY(i)-terrainHeight(p.getX(i),p.getZ(i))-.025));}
  const violations=detailProps.filter(p=>townReserve(p.x,p.z,p.radius)||roadClearance(p.x,p.z)<2+p.radius);
  return {roads:roadMeshes.map(m=>({...m.userData.road,length:Math.hypot(m.userData.road.b[0]-m.userData.road.a[0],m.userData.road.b[1]-m.userData.road.a[1]),width:3.8,triangles:m.geometry.attributes.position.count/3,texture:m.material.map?.image?.src||null,widthPx:m.material.map?.image?.width||0,heightPx:m.material.map?.image?.height||0,anisotropy:m.material.map?.anisotropy,colorSpace:m.material.map?.colorSpace})),maxRoadError,roadLift:.025,transition:{x:80,z:119,seam:'flush butt joint'},fenceRuns,inventory,collision:{solid:detailProps.filter(p=>p.solid).length,soft:detailProps.filter(p=>!p.solid).length,method:'12m spatial hash; capsule fence segments and conservative prop circles'},violations,closestRoadFootprint:Math.min(...detailProps.map(p=>roadClearance(p.x,p.z)-p.radius)),grassCount,instances:detailMeshes.map(m=>({type:m.userData.detailType,count:m.count})),terrainTriangles:GRID*GRID*2,drawCalls:renderer.info.render.calls,triangles:renderer.info.render.triangles,shadows:renderer.shadowMap.enabled};
 }
 export function terrainDetailSmoke(){
- const records=[],samples=[];inInn=true;inSquare=false;actor.position.set(40,0,7.3);worldEvents.length=0;
+ const records=[],samples=[];inInn=true;interiorKind='tavern';inSquare=false;actor.position.set(40,0,7.3);worldEvents.length=0;
  const walk=(dx,dz,n)=>{const d=new THREE.Vector3(dx,0,dz);for(let i=0;i<n;i++){simulate(d,true,.05);samples.push(Math.abs(actor.position.y-terrainHeight(actor.position.x,actor.position.z)));}};
- const record=stage=>{squareAtmosphere();updateView(1);renderer.render(scene,camera);records.push({stage,position:actor.position.toArray(),drawCalls:renderer.info.render.calls,triangles:renderer.info.render.triangles,aggro:enemies.filter(e=>e.aggro).length,location:inInn?'inn':'outdoors'});};
+ const record=stage=>{squareAtmosphere();updateView(1);renderer.render(scene,camera);records.push({stage,position:actor.position.toArray(),drawCalls:renderer.info.render.calls,triangles:renderer.info.render.triangles,aggro:enemies.filter(e=>e.aggro).length,location:inInn?interiorKind:'outdoors'});};
  walk(0,1,2);record('door exit');walk(0,1,240);record('flagstone');walk(0,1,200);record('dirt');walk(0,1,640);record('forest opening');for(const e of enemies)updateGoblin(0,e);record('proximity aggro');walk(0,-1,1000);record('return');
  actor.position.set(60,terrainHeight(60,159.5),159.5);walk(0,1,10);const blocked=actor.position.z<159.6;record('fence blocked');
  actor.position.set(80,terrainHeight(80,159.5),159.5);walk(0,1,10);const gap=actor.position.z>162;record('crossing gap');
  const report={...terrainDetailReport(),records,maxGroundError:Math.max(...samples),doorEvents:worldEvents.filter(e=>e.type==='door').length,fenceBlocked:blocked,crossingPass:gap};console.info('TERRAIN_DETAIL_SMOKE',JSON.stringify(report));return report;
 }
 
-export function snapshot(){return {location:inInn?'inn':'outdoors',world:{size:WORLD_SIZE,resolution:GRID,trees:treeSites.length,terrainTriangles:GRID*GRID*2,triangles:renderer.info.render.triangles,events:[...worldEvents],ground:terrainHeight(actor.position.x,actor.position.z),waterBlocks:true},square:{buildings:5,solids:squareSolids.length,models:3},innAssets:innAssets.length,character:{...character},hp:{player:Math.max(0,playerHP),max:stats.hp},goblin:goblin?{hp:Math.max(0,goblin.hp),max:goblinData.hp,alive:goblin.alive,aggro:goblin.aggro,state:goblin.state,animation:goblin.animName}:null,enemies:enemies.map(e=>({name:e.data.name,hp:Math.max(0,e.hp),max:e.data.hp,alive:e.alive,position:e.group.position.toArray(),state:e.state,rootSeconds:e.rootSeconds})),combatUses:[...spentCombat],campUses:[...spentCamp],projectiles:projectiles.length,position:actor.position.toArray(),rotation:actor.rotation.y,camera:{yaw:view.yaw,pitch:view.pitch,distance:view.distance,targetDistance:view.targetDistance},modelLoaded:!!model,modelVisible:model?.visible,animation:animationName,clips:Object.keys(actions),drawCalls:renderer.info.render.calls,pixelRatio:renderer.getPixelRatio(),theme:settings.theme};}
+export function snapshot(){return {location:inInn?'inn':'outdoors',world:{size:WORLD_SIZE,resolution:GRID,trees:treeSites.length,terrainTriangles:GRID*GRID*2,triangles:renderer.info.render.triangles,events:[...worldEvents],ground:terrainHeight(actor.position.x,actor.position.z),waterBlocks:true},square:{buildings:14,solids:squareSolids.length,models:3},innAssets:innAssets.length,character:{...character},hp:{player:Math.max(0,playerHP),max:stats.hp},goblin:goblin?{hp:Math.max(0,goblin.hp),max:goblinData.hp,alive:goblin.alive,aggro:goblin.aggro,state:goblin.state,animation:goblin.animName}:null,enemies:enemies.map(e=>({name:e.data.name,hp:Math.max(0,e.hp),max:e.data.hp,alive:e.alive,position:e.group.position.toArray(),state:e.state,rootSeconds:e.rootSeconds})),combatUses:[...spentCombat],campUses:[...spentCamp],projectiles:projectiles.length,position:actor.position.toArray(),rotation:actor.rotation.y,camera:{yaw:view.yaw,pitch:view.pitch,distance:view.distance,targetDistance:view.targetDistance},modelLoaded:!!model,modelVisible:model?.visible,animation:animationName,clips:Object.keys(actions),drawCalls:renderer.info.render.calls,pixelRatio:renderer.getPixelRatio(),theme:settings.theme};}
 window.addEventListener('pagehide',()=>{
  cancelAnimationFrame(frame);clearTimeout(introTimer);mixer?.stopAllAction();for(const enemy of enemies)enemy.mixer.stopAllAction();
  const geometries=new Set(),materials=new Set(),textures=new Set();
@@ -1070,7 +1139,7 @@ export function traversalSmoke(){
  const records=[];let maxGroundError=0,maxOutdoorStep=0,walked=0;
  function record(stage){squareAtmosphere();updateView(1);renderer.render(scene,camera);records.push({stage,...snapshot()});}
  function walk(dx,dz,n){const direction=new THREE.Vector3(dx,0,dz).normalize();for(let i=0;i<n;i++){const before=actor.position.clone(),wasInn=inInn;simulate(direction,true,.05);if(!inInn&&!wasInn){const step=Math.hypot(actor.position.x-before.x,actor.position.z-before.z);maxOutdoorStep=Math.max(maxOutdoorStep,step);walked+=step;maxGroundError=Math.max(maxGroundError,Math.abs(actor.position.y-terrainHeight(actor.position.x,actor.position.z)));}}}
- inInn=true;inSquare=false;actor.position.set(40,0,7.3);worldEvents.length=0;walk(0,1,2);record('front door');
+ inInn=true;interiorKind='tavern';inSquare=false;actor.position.set(40,0,7.3);worldEvents.length=0;walk(0,1,2);record('front door');
  walk(0,1,1084);record('forest opening');for(const e of enemies)updateGoblin(0,e);record('proximity aggro');
  walk(0,-1,1000);record('return along road');
  // Approach the east/west path at Z=20 without crossing the front door again.
