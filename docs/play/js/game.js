@@ -717,6 +717,7 @@ function damageGoblin(amount,crit,goblin){
  playGoblin('hit',goblin);
 }
 function killGoblin(goblin){
+ if(!goblin.alive)return;dropGoblinLoot(goblin);
  goblin.alive=false;goblin.state='dead';goblin.deadClock=0;goblin.rootSeconds=0;
  if(enemies.every(e=>!e.alive)){spentCombat.clear();quarry=false;guard=null;refreshAbilities();log('COMBAT','The clearing is still. Combat abilities renewed.');}
  playGoblin('death',goblin);
@@ -1010,7 +1011,7 @@ function tick(now){
  simulate(movementIntent(),keys.has('ShiftLeft')||keys.has('ShiftRight'),dt);
  for(const enemy of enemies)updateGoblin(dt,enemy);
  updateProjectiles(dt);
- if(!resting)worldSeconds=(worldSeconds+clockDelta)%DAY_SECONDS;restPrompt.hidden=!canRest();advanceDistant(dt);advanceMarsh(dt);advanceClouds(dt);advanceWildlife(dt);advanceAmbience(dt);advanceCompany(dt);advanceEconomy(dt);advanceRumors(dt);advanceHammer(dt);advanceTownSounds(dt);updateView(dt);updateEnemyPlates();innCutaway(performance.now()/1000);squareAtmosphere();renderer.render(scene,camera);frame=requestAnimationFrame(tick);
+ if(!resting)worldSeconds=(worldSeconds+clockDelta)%DAY_SECONDS;restPrompt.hidden=!canRest();advanceDistant(dt);advanceMarsh(dt);advanceClouds(dt);advanceWildlife(dt);advanceAmbience(dt);advanceCompany(dt);advanceEconomy(dt);advanceLoot(dt);advanceRumors(dt);advanceHammer(dt);advanceTownSounds(dt);updateView(dt);updateEnemyPlates();innCutaway(performance.now()/1000);squareAtmosphere();renderer.render(scene,camera);frame=requestAnimationFrame(tick);
 }
 updateView(0);frame=requestAnimationFrame(tick);
 // Read-only diagnostics for live verification; no simulation depends on this view.
@@ -1644,3 +1645,22 @@ function economyInteract(){if(nearShop()){if(!shopOpen()){log('SHOP','Closed · 
 economyPrompt.addEventListener('click',economyInteract);window.addEventListener('keydown',e=>{if(e.code==='KeyE'&&!e.repeat&&nearShop()){e.preventDefault();economyInteract();}});
 function advanceEconomy(dt){shopKeeper.visible=!inInn&&shopOpen();if(!nearShop()||!shopOpen())shopPanel.style.display='none';economyPrompt.hidden=!nearShop();economyPrompt.textContent=shopOpen()?'Shop':'Closed · 06:00–18:00';economyHUD();}
 economyHUD();
+
+const lootPickups=[],LOOT_SECONDS=60,LOOT_RADIUS=2.8;
+const lootGeometry=new THREE.IcosahedronGeometry(.16,0);
+let lootSerial=0;
+function dropGoblinLoot(g){
+ const coin=1+Math.floor(Math.random()*3),bead=Math.random()<1/3;
+ for(const [kind,amount,offset] of [['gold',coin,-.28],...(bead?[['rough bead',1,.28]]:[])]){
+ const mesh=new THREE.Mesh(lootGeometry,new THREE.MeshStandardMaterial({color:kind==='gold'?0xe8c25b:0xb2c5a4,emissive:kind==='gold'?0xd6a626:0x597853,emissiveIntensity:.65,transparent:true,roughness:.4}));
+ mesh.position.set(g.group.position.x+offset,terrainHeight(g.group.position.x+offset,g.group.position.z)+.22,g.group.position.z);mesh.raycast=()=>{};outdoor.add(mesh);const item={id:++lootSerial,kind,amount,age:0,mesh,base:mesh.position.y};lootPickups.push(item);log('LOOT',kind+' '+amount+' dropped');
+ }
+}
+function removeLoot(i){const p=lootPickups[i];outdoor.remove(p.mesh);p.mesh.material.dispose();lootPickups.splice(i,1);}
+function advanceLoot(dt){
+ for(let i=lootPickups.length-1;i>=0;i--){const p=lootPickups[i];p.age+=dt;
+ if(p.age>=LOOT_SECONDS){log('LOOT',p.kind+' '+p.amount+' faded');removeLoot(i);continue;}
+ p.mesh.position.y=p.base+.06*Math.sin(p.age*3);p.mesh.rotation.y+=dt*1.8;p.mesh.material.opacity=Math.min(1,(LOOT_SECONDS-p.age)/5);
+ if(!inInn&&!playerDead&&Math.hypot(actor.position.x-p.mesh.position.x,actor.position.z-p.mesh.position.z)<LOOT_RADIUS){if(p.kind==='gold')goldChange(p.amount,'Collect gold');else{const before=roughBeads;roughBeads+=p.amount;log('LOOT','rough bead: '+before+' + '+p.amount+' = '+roughBeads);economyHUD();}removeLoot(i);}
+ }
+}
