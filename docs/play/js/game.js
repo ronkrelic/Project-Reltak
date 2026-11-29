@@ -1455,7 +1455,7 @@ function createAmbience(context){if(!context)return null;try{const buffer=contex
  }catch{return null;}}
 function unlockAmbience(){if(omenUnlocked&&omenAudio&&!ambience)ambience=createAmbience(omenAudio);}
 window.addEventListener('pointerdown',unlockAmbience);window.addEventListener('keydown',unlockAmbience);
-function ambientTargets(x,z,inside){return {wind:inside?.0012:.009,river:inside?0:.018*(1-smooth((riverDistance(x,z)-22)/80)),coast:inside?0:.022*smooth((x-460)/130),birds:inside?0:.014*smooth((z-65)/100)*(1-smooth((x-420)/130))*(1-smooth((z-570)/130))};}
+function ambientTargets(x,z,inside){return {wind:inside?.0012:.009*(1-.94*chapelQuiet(x,z)),river:inside?0:.018*(1-smooth((riverDistance(x,z)-22)/80)),coast:inside?0:.022*smooth((x-460)/130),birds:inside?0:.014*(1-chapelQuiet(x,z))*smooth((z-65)/100)*(1-smooth((x-420)/130))*(1-smooth((z-570)/130))};}
 function advanceAmbience(dt){ambientClock+=dt;unlockAmbience();if(!ambience)return;try{const a=ambience,c=a.context,t=c.currentTime,w=ambientTargets(actor.position.x,actor.position.z,inInn);a.targets=w;for(const k of ['wind','river','coast']){a.buses[k].gain.gain.setTargetAtTime(w[k]*(.94+.06*Math.sin(ambientClock*.31)),t,1.5);}a.birds.gain.setTargetAtTime(w.birds,t,1.5);chirpWait-=dt;
  if(chirpWait<=0){chirpWait=5+4*(.5+.5*Math.sin(ambientClock*1.71));if(w.birds>.002&&c.state==='running'){for(let i=0;i<2;i++){const o=c.createOscillator(),g=c.createGain(),start=t+i*.19,f=1800+700*(.5+.5*Math.sin(ambientClock*2.13+i));o.type='sine';o.frequency.setValueAtTime(f,start);o.frequency.exponentialRampToValueAtTime(f*1.4,start+.09);g.gain.setValueAtTime(0,start);g.gain.linearRampToValueAtTime(.22,start+.025);g.gain.exponentialRampToValueAtTime(.001,start+.16);o.connect(g);g.connect(a.birds);o.start(start);o.stop(start+.18);o.onended=()=>{o.disconnect();g.disconnect();};}a.chirps++;}}
  }catch{}}
@@ -1515,6 +1515,7 @@ function applyDaylight(){
  morning.intensity=mix(4);morning.color.copy(cycleBlend(a[5],b[5],f));
  const arc=(t-300)/700*Math.PI;morning.position.set(80-500*Math.cos(arc),Math.max(12,500*Math.sin(arc)),-200);morning.target.position.set(80,0,0);
  nightSky.position.copy(camera.position);nightMoon.position.set(-400,650,-700);nightMoon.material.opacity=night;nightStars.material.opacity=night*.85;nightSky.visible=!inInn&&night>.001;
+ chapelWindowMaterial.emissiveIntensity=.3+night*2;
  squareGlow.emissiveIntensity=.08+night*1.5;lampMat.emissiveIntensity=.06+night*1.6;
  townNightLights.forEach((o,i)=>{o.intensity=night*9;o.visible=i<2&&night>.001;});
  cloudSkin.visible=night<.999;cloudUniforms.daylight.value=1-night;marshLights.material.opacity=.4+night*.35;
@@ -1583,3 +1584,9 @@ let hammerWait=.5;const townSoundStats={hammer:0,bell:0,murmur:0};
 function townFalloff(x,z,range,inside=inInn){return inside?0:Math.pow(Math.max(0,1-Math.hypot(actor.position.x-x,actor.position.z-z)/range),2);}
 function townTone(context,hz,volume,duration,metal=false){if(!omenUnlocked||!context||context.state!=='running'||volume<=0)return false;try{const t=context.currentTime;for(const [ratio,weight] of (metal?[[1,1],[2.76,.45],[5.4,.18]]:[[1,1]])){const o=context.createOscillator(),g=context.createGain();o.type='sine';o.frequency.value=hz*ratio;g.gain.setValueAtTime(0,t);g.gain.linearRampToValueAtTime(volume*weight,t+.006);g.gain.exponentialRampToValueAtTime(.00001,t+duration);o.connect(g);g.connect(context.destination);o.start(t);o.stop(t+duration+.02);o.onended=()=>{o.disconnect();g.disconnect();};}return true;}catch{return false;}}
 function advanceHammer(dt){hammerWait-=dt;if(hammerWait>0)return;hammerWait=.72+Math.random()*.22;if(cycleState().night>.15)return;const v=.11*townFalloff(105,-25,65);if(townTone(ambience?.context,680+Math.random()*45,v,.55,true))townSoundStats.hammer++;}
+
+function chapelQuiet(x,z){return 1-smooth((Math.hypot(x-80,z+34)-13)/15);}
+// The chapel is closed: warm candle-lit panes sit in its existing window recesses.
+const chapelWindowMaterial=new THREE.MeshStandardMaterial({color:0x9c703b,emissive:0xffa344,emissiveIntensity:.3,roughness:.85});
+const chapelCandles=new THREE.Group();chapelCandles.position.set(80,terrainHeight(80,-34),-34);squareRoot.add(chapelCandles);
+for(const x of [-3.1,3.1]){const pane=new THREE.Mesh(new THREE.BoxGeometry(1,.95,.025),chapelWindowMaterial);pane.position.set(x,2.05,5.17);pane.raycast=()=>{};chapelCandles.add(pane);for(const dx of [-.22,.22]){const wax=new THREE.Mesh(new THREE.CylinderGeometry(.035,.045,.22,5),new THREE.MeshBasicMaterial({color:0xe3ca91}));wax.position.set(x+dx,1.72,5.2);wax.raycast=()=>{};chapelCandles.add(wax);const flame=new THREE.Mesh(new THREE.ConeGeometry(.045,.13,5),chapelWindowMaterial);flame.position.set(x+dx,1.9,5.21);flame.raycast=()=>{};chapelCandles.add(flame);}}
