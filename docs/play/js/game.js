@@ -420,6 +420,8 @@ function chooseEnemy(){
  return enemies.filter(e=>e.alive).sort((a,b)=>actor.position.distanceToSquared(a.group.position)-actor.position.distanceToSquared(b.group.position))[0]||null;
 }
 HUD.build(character.name,character.class);
+const helpFoot=document.getElementById('hud-help-foot');
+if(helpFoot){const row=document.createElement('div');row.className='hud-help-row';const key=document.createElement('span');key.className='hud-help-key';key.textContent='Space';const label=document.createElement('span');label.textContent='Jump (outdoors)';row.append(key,label);helpFoot.before(row);}
 function updateBars(){HUD.setHealth(playerHP,stats.hp);}
 updateBars();
 const kit=ABILITIES[character.class],spentCombat=new Set(),spentCamp=new Set();
