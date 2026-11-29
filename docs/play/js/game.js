@@ -1010,7 +1010,7 @@ function tick(now){
  simulate(movementIntent(),keys.has('ShiftLeft')||keys.has('ShiftRight'),dt);
  for(const enemy of enemies)updateGoblin(dt,enemy);
  updateProjectiles(dt);
- if(!resting)worldSeconds=(worldSeconds+clockDelta)%DAY_SECONDS;restPrompt.hidden=!canRest();advanceDistant(dt);advanceMarsh(dt);advanceClouds(dt);advanceWildlife(dt);advanceAmbience(dt);advanceCompany(dt);updateView(dt);updateEnemyPlates();innCutaway(performance.now()/1000);squareAtmosphere();renderer.render(scene,camera);frame=requestAnimationFrame(tick);
+ if(!resting)worldSeconds=(worldSeconds+clockDelta)%DAY_SECONDS;restPrompt.hidden=!canRest();advanceDistant(dt);advanceMarsh(dt);advanceClouds(dt);advanceWildlife(dt);advanceAmbience(dt);advanceCompany(dt);advanceRumors(dt);updateView(dt);updateEnemyPlates();innCutaway(performance.now()/1000);squareAtmosphere();renderer.render(scene,camera);frame=requestAnimationFrame(tick);
 }
 updateView(0);frame=requestAnimationFrame(tick);
 // Read-only diagnostics for live verification; no simulation depends on this view.
@@ -1566,3 +1566,15 @@ function tavernFigure(x,z,color,seated=false){
 }
 const innkeeper=tavernFigure(-3.9,-4.65,0x75614c);
 function advanceCompany(dt){for(let i=0;i<townsfolk.length;i++){const g=townsfolk[i];g.scale.y=1+.009*Math.sin(ambientClock*1.3+i);g.rotation.y=.025*Math.sin(ambientClock*.37+i);}}
+
+const patrons=[tavernFigure(-3,-1.1,0x615343,true),tavernFigure(-3,4.6,0x675b68,true),tavernFigure(1,-3.5,0x4c6862,true),tavernFigure(-4.7,2.2,0x80654e)];
+const rumors=['something broad moved along the northern ridge. might have been cloud.','those lights in the marsh never seem to hurry.','my uncle heard breathing under the old ruin. he had been drinking.','they say the chamber keeps what is left there. i would not try it.','on clear evenings the islands look closer than they should.','the lighthouse was lost in fog before the rain came.','some nights the hills sound hollow.','a shepherd swears the ridge has wings. nobody else saw it.'];
+const rumorText=document.createElement('p');rumorText.setAttribute('aria-live','polite');rumorText.style.cssText='position:fixed;bottom:20%;left:15%;width:70%;text-align:center;color:#e0cbb0;text-shadow:0 2px 5px #000;pointer-events:none;opacity:0;transition:opacity .6s';document.body.append(rumorText);
+let rumorWait=7,rumorLife=0,rumorIndex=0,rumorVisit=new Set(),rumorHistory=[];
+function advanceRumors(dt){
+ rumorLife=Math.max(0,rumorLife-dt);rumorText.style.opacity=rumorLife>0?'1':'0';if(!rumorLife)rumorText.textContent='';
+ if(!inInn||interiorKind!=='tavern'){rumorVisit.clear();rumorWait=7;rumorLife=0;rumorText.textContent='';return;}
+ rumorWait-=dt;if(rumorWait>0||rumorLife>0)return;
+ const i=patrons.findIndex((g,i)=>!rumorVisit.has(i)&&Math.hypot(actor.position.x-40-g.position.x,actor.position.z-g.position.z)<2.8);
+ if(i<0)return;rumorVisit.add(i);const line=rumors[(rumorIndex++ +i*3)%rumors.length];rumorText.textContent=line;rumorHistory.push(line);rumorHistory=rumorHistory.slice(-12);rumorLife=5;rumorWait=24;
+}
