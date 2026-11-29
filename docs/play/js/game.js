@@ -1868,7 +1868,7 @@ function toggleFire(f){if(!supplyNear(f))return false;f.until=fireLit(f)?0:survi
 const fireButton=supplyButton('Light fire',()=>{const f=fires.find(f=>supplyNear(f));if(f)toggleFire(f);});
 function fireAudio(f){if(f.audio||!ambience)return;try{const c=ambience.context,s=c.createBufferSource(),filter=c.createBiquadFilter(),g=c.createGain();s.buffer=ambience.buses.wind.source.buffer;s.loop=true;filter.type='highpass';filter.frequency.value=650;g.gain.value=0;s.connect(filter);filter.connect(g);g.connect(c.destination);s.start();f.audio={source:s,gain:g};}catch{}}
 function advanceFires(){for(let i=0;i<fires.length;i++){const f=fires[i],lit=fireLit(f),pulse=.86+.09*Math.sin(ambientClock*13+i)+.05*Math.sin(ambientClock*27+i);f.flame.visible=lit;f.flame.scale.set(pulse,.85+.25*pulse,pulse);f.flame.material.emissiveIntensity=1.1*pulse;f.light.intensity=lit&&!inInn?.65*pulse:0;f.gain=lit&&!inInn?.006*Math.max(0,1-Math.hypot(actor.position.x-f.x,actor.position.z-f.z)/22)**2*pulse:0;fireAudio(f);try{f.audio?.gain.gain.setTargetAtTime(f.gain,ambience.context.currentTime,.12);}catch{}}const f=fires.find(f=>supplyNear(f));fireButton.hidden=!f;fireButton.textContent=f&&fireLit(f)?'Extinguish fire':'Light fire';}
-function advanceSurvival(dt){advanceFires();advanceForage();survivalPanel.hidden=![...survivalPanel.children].some(b=>!b.hidden);}
+function advanceSurvival(dt){advanceFires();advanceForage();advanceFishing(dt);survivalPanel.hidden=![...survivalPanel.children].some(b=>!b.hidden);}
 function saveSurvival(){return {supplies:{...supplies},fires:fires.map(f=>fireLit(f)?f.until:0)};}
 function restoreSurvival(s){for(const k of Object.keys(supplies))supplies[k]=s?.supplies?.[k]||0;fires.forEach((f,i)=>f.until=s?.fires?.[i]||0);advanceSurvival(0);}
 export function survivalReport(){return {now:survivalNow(),fires:fires.map(f=>({x:f.x,z:f.z,lit:fireLit(f),until:f.until,intensity:f.light.intensity,scale:f.flame.scale.toArray(),gain:f.gain,lights:1,shadow:f.light.castShadow})),issues:[...economyIssues]};}
@@ -1885,6 +1885,16 @@ function eatRaw(kind){if(playerDead||resting||supplies[kind]<1)return false;supp
 const rawButtons=Object.keys(supplies).map(k=>({kind:k,button:supplyButton('Eat '+k+' · HP +1',()=>eatRaw(k))}));
 let forageDay=-1;
 function advanceForage(){if(forageDay!==worldDawns){forageDay=worldDawns;poseForage();}const n=forageNodes.find(n=>n.day!==worldDawns&&supplyNear(n));gatherButton.hidden=!n;gatherButton.textContent=n?'Gather '+n.kind:'Gather';for(const r of rawButtons)r.button.hidden=inInn||playerDead||resting||supplies[r.kind]<1;}
+
+
+const fishingSites=[[130,-140],[198,-118],[222,-32]].map(([x,z])=>({x,z}));
+const postBatch=new THREE.InstancedMesh(new THREE.CylinderGeometry(.07,.1,1,5),new THREE.MeshStandardMaterial({color:0x998468,roughness:1}),3);survivalRoot.add(postBatch);postBatch.raycast=()=>{};fishingSites.forEach((s,i)=>{survivalPose.position.set(s.x,terrainHeight(s.x,s.z)+.5,s.z);survivalPose.scale.set(1,1,1);survivalPose.updateMatrix();postBatch.setMatrixAt(i,survivalPose.matrix);});
+const bobber=new THREE.Mesh(new THREE.SphereGeometry(.12,6,4),new THREE.MeshBasicMaterial({color:0xd5ab75}));bobber.visible=false;bobber.raycast=()=>{};survivalRoot.add(bobber);
+let fishingCast=null;const fishingStats={casts:0,small:0,better:0,nothing:0,cancelled:0};
+function castFish(s){if(!supplyNear(s)||fishingCast)return false;fishingCast={spot:s,wait:8};fishingStats.casts++;log('FISH','The line settles.');return true;}
+function finishFishing(roll=Math.random()){const type=roll<.2?'nothing':roll<.9?'small':'better',count=type==='better'?2:type==='small'?1:0;supplies.fish+=count;fishingStats[type]++;fishingCast=null;bobber.visible=false;economyHUD();log('FISH',count?'fish +'+count:'Nothing this time. The bank is quiet.');return {type,count};}
+const fishButton=supplyButton('Cast · 8 seconds',()=>{const s=fishingSites.find(s=>supplyNear(s));if(s)castFish(s);});
+function advanceFishing(dt){if(fishingCast){if(!supplyNear(fishingCast.spot,4)){fishingCast=null;fishingStats.cancelled++;bobber.visible=false;}else{fishingCast.wait-=dt;const s=fishingCast.spot;bobber.visible=true;bobber.position.set(s.x+1,terrainHeight(s.x,s.z)+.2+Math.sin(ambientClock*3)*.06,s.z);if(fishingCast.wait<=0)finishFishing();}}const s=fishingSites.find(s=>supplyNear(s));fishButton.hidden=!s;fishButton.disabled=!!fishingCast;fishButton.textContent=fishingCast?'Waiting · '+Math.max(1,Math.ceil(fishingCast.wait))+' seconds':'Cast · 8 seconds';}
 
 if(continuedRest)restoreRest(continuedRest);
 export function persistenceReport(){return {key:SAVE_KEY,valid:!!readRest(),state:restState(),issues:[...economyIssues]};}
