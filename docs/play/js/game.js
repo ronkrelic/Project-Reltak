@@ -146,6 +146,87 @@ const dummy=new THREE.Object3D();treeSites.forEach(([x,y,z,h],i)=>{dummy.positio
 // Broken stone shell on the western hills; interior detail intentionally deferred.
 const ruin=new THREE.InstancedMesh(new THREE.BoxGeometry(2,2,1.5),new THREE.MeshStandardMaterial({color:0x777d70,roughness:1}),32);
 for(let i=0;i<32;i++){const a=i/32*Math.PI*2,x=-460+Math.cos(a)*10,z=20+Math.sin(a)*10;dummy.position.set(x,terrainHeight(x,z)+1+(i%3)*.25,z);dummy.scale.set(1,1+(i%3)*.25,1);dummy.rotation.y=-a;dummy.updateMatrix();ruin.setMatrixAt(i,dummy.matrix);}outdoor.add(ruin);
+
+// Distant scenery only. Independent session-seeded stream never perturbs terrain RNG.
+// Outdoor seconds: first perch 18-55s, then bare 95-210s / perched 35-85s
+// (mean onset interval 212.5s). Flights: first 100-210s, later 180-360s
+// plus 42-58s transit (mean 320s). Unseen calls 420-780s; visible calls
+// have 28% perch / 45% flight probability. Nothing is announced to the HUD.
+let omenSeed=(Date.now()^0x71ac39)>>>0;
+function omenRandom(){omenSeed=(Math.imul(1664525,omenSeed)+1013904223)>>>0;return omenSeed/4294967296;}
+const omenRange=(a,b)=>a+(b-a)*omenRandom();
+const omenMaterial=new THREE.MeshBasicMaterial({color:0x242b2b,side:THREE.DoubleSide,fog:true});
+function distantShape(flying){
+ const root=new THREE.Group();
+ const ell=(p,s)=>{const m=new THREE.Mesh(new THREE.SphereGeometry(1,7,5),omenMaterial);m.position.set(...p);m.scale.set(...s);root.add(m);};
+ const line=(points,r)=>{const c=new THREE.CatmullRomCurve3(points.map(p=>new THREE.Vector3(...p)));root.add(new THREE.Mesh(new THREE.TubeGeometry(c,20,r,5,false),omenMaterial));};
+ ell([0,5,0],[3,4,6]);line([[0,8,-3],[0,12,-7],[0,17,-8],[0,19,-12]],1.2);ell([0,19,-13],[1.6,1.3,3]);
+ line([[0,4,5],[2,2,11],[3,-2,19],[1,-8,26]],.7);
+ for(const s of [-1,1]){
+  line([[s*2,4,1],[s*3,1,3],[s*4,0,0]],.65);
+  const points=flying?[[s*2,7,-2],[s*28,12,2],[s*17,7,5],[s*21,5,13],[s*8,4,8],[s*2,5,5]]:[[s*2,8,-3],[s*13,17,3],[s*9,9,4],[s*11,3,11],[s*3,4,7]];
+  const g=new THREE.BufferGeometry();g.setAttribute('position',new THREE.Float32BufferAttribute(points.flat(),3));g.setIndex([0,1,2,0,2,3,0,3,4,...(flying?[0,4,5]:[])]);g.computeVertexNormals();root.add(new THREE.Mesh(g,omenMaterial));
+ }
+ // Even a broad scenery raycast cannot register a hit. Never added to solids/enemies.
+ root.traverse(o=>{if(o.isMesh)o.raycast=()=>{};});root.visible=false;outdoor.add(root);return root;
+}
+const perchShape=distantShape(false),skyShape=distantShape(true);
+const spireBase=new THREE.Vector3(-250,terrainHeight(-250,-800),-800);
+const spireRock=new THREE.Mesh(new THREE.ConeGeometry(16,58,5),new THREE.MeshStandardMaterial({color:0x707977,roughness:1}));
+spireRock.position.copy(spireBase).add(new THREE.Vector3(0,27,0));outdoor.add(spireRock);
+perchShape.position.copy(spireBase).add(new THREE.Vector3(0,55,0));perchShape.rotation.y=.45;
+const scorchSamples=[];
+const agedChar=new THREE.MeshStandardMaterial({color:0x494b40,roughness:1,side:THREE.DoubleSide});
+// Small triangles sample the exact ground surface at every vertex, offset only to avoid z fighting.
+for(const [cx,cz,r] of [[-467,24,4],[-453,13,3]]){
+ const p=[],ix=[];for(let z=0;z<=8;z++)for(let x=0;x<=8;x++){const wx=cx+(x/8-.5)*r,wz=cz+(z/8-.5)*r,h=terrainHeight(wx,wz);p.push(wx,h+.025,wz);scorchSamples.push([wx,h,wz]);}
+ for(let z=0;z<8;z++)for(let x=0;x<8;x++){const k=z*9+x;ix.push(k,k+9,k+1,k+1,k+9,k+10);}
+ const g=new THREE.BufferGeometry();g.setAttribute('position',new THREE.Float32BufferAttribute(p,3));g.setIndex(ix);g.computeVertexNormals();outdoor.add(new THREE.Mesh(g,agedChar));
+}
+for(let i=0;i<32;i++)if(i%5===0||i===9)ruin.setColorAt(i,new THREE.Color(i%2?0x6b6b5c:0x53564b));
+let omenAudio=null,omenUnlocked=false,omenCryCount=0;
+function unlockOmenAudio(){
+ omenUnlocked=true;try{const C=window.AudioContext||window.webkitAudioContext;if(!C)return;omenAudio ||= new C();if(omenAudio.state==='suspended')void omenAudio.resume().catch(()=>{});}catch{omenAudio=null;}
+}
+window.addEventListener('pointerdown',unlockOmenAudio);window.addEventListener('keydown',unlockOmenAudio);
+function distantCall(context=omenAudio){
+ if(!omenUnlocked||!context||context.state!=='running')return false;
+ try{
+  const t=context.currentTime,o=context.createOscillator(),sub=context.createOscillator(),filter=context.createBiquadFilter(),gain=context.createGain(),delay=context.createDelay(2),echo=context.createGain();
+  o.type='triangle';sub.type='sine';o.frequency.setValueAtTime(91,t);o.frequency.exponentialRampToValueAtTime(38,t+5);sub.frequency.setValueAtTime(45,t);sub.frequency.exponentialRampToValueAtTime(27,t+5);
+  filter.type='lowpass';filter.frequency.value=210;filter.Q.value=.5;gain.gain.setValueAtTime(0,t);gain.gain.linearRampToValueAtTime(.018,t+1.6);gain.gain.exponentialRampToValueAtTime(.0001,t+6);
+  delay.delayTime.value=.63;echo.gain.value=.27;o.connect(filter);sub.connect(filter);filter.connect(gain);gain.connect(context.destination);gain.connect(delay);delay.connect(echo);echo.connect(delay);echo.connect(context.destination);
+  o.start(t);sub.start(t);o.stop(t+6);sub.stop(t+6);o.onended=()=>setTimeout(()=>{for(const n of [o,sub,filter,gain,delay,echo])n.disconnect();},3000);omenCryCount++;return true;
+ }catch{return false;}
+}
+const omenState={perch:false,perchWait:omenRange(18,55),flightWait:omenRange(100,210),cryWait:omenRange(420,780),flight:null};
+function beginDistantFlight(){
+ const x=omenRandom()<.5?-620:620,a=new THREE.Vector3(x,560,-780),b=new THREE.Vector3(-x,560,-780);
+ // Entire path is north of the plateau. Reject if its swept 40m envelope is too near.
+ if(segmentDistance(actor.position.x,actor.position.z,[a.x,a.z],[b.x,b.z])<460)return false;
+ omenState.flight={a,b,t:0,duration:omenRange(42,58),min:Infinity};skyShape.position.copy(a);skyShape.rotation.y=Math.atan2(b.x-a.x,b.z-a.z);skyShape.visible=true;return true;
+}
+const omenHistory=[];
+function advanceDistant(dt){
+ if(inInn){perchShape.visible=false;skyShape.visible=false;return;}
+ const s=omenState;s.perchWait-=dt;s.flightWait-=dt;s.cryWait-=dt;
+ if(s.perchWait<=0){s.perch=!s.perch;s.perchWait=omenRange(...(s.perch?[35,85]:[95,210]));omenHistory.push({event:s.perch?'perch on':'perch off'});if(s.perch&&omenRandom()<.28)distantCall();}
+ perchShape.visible=s.perch&&actor.position.distanceTo(perchShape.position)>460;
+ if(!s.flight&&s.flightWait<=0){if(beginDistantFlight()&&omenRandom()<.45)distantCall();s.flightWait=omenRange(180,360);}
+ if(s.flight){const f=s.flight;f.t+=dt;skyShape.position.lerpVectors(f.a,f.b,Math.min(1,f.t/f.duration));const clearance=actor.position.distanceTo(skyShape.position)-40;f.min=Math.min(f.min,clearance);skyShape.visible=clearance>400;
+  if(clearance<=400||f.t>=f.duration){omenHistory.push({event:clearance<=400?'flight withdrawn':'flight complete',minimumClearance:f.min,plateau:false});s.flight=null;skyShape.visible=false;}
+ }
+ if(s.cryWait<=0){if(!s.perch&&!s.flight)distantCall();s.cryWait=omenRange(420,780);}
+ if(omenHistory.length>40)omenHistory.shift();
+}
+export function distantSmoke(){
+ const saved={position:actor.position.clone(),inside:inInn},oldSeed=omenSeed,state={...omenState};omenSeed=1977;inInn=false;actor.position.set(80,terrainHeight(80,0),0);omenHistory.length=0;omenState.perch=false;omenState.perchWait=1;omenState.flight=null;omenState.flightWait=1;
+ for(let i=0;i<1800;i++)advanceDistant(.5);
+ const ray=new THREE.Raycaster(perchShape.position.clone().add(new THREE.Vector3(0,10,100)),new THREE.Vector3(0,0,-1));perchShape.updateMatrixWorld(true);
+ const report={spireBase:spireBase.toArray(),perch:perchShape.position.toArray(),squareDistance:perchShape.position.distanceTo(new THREE.Vector3(80,0,0)),history:[...omenHistory],rayHits:ray.intersectObject(perchShape,true).length,scorchVertices:scorchSamples.length,scorchHeightError:Math.max(...scorchSamples.map(([x,y,z])=>Math.abs(y-terrainHeight(x,z)))),decalLift:.025,cryFired:distantCall(),cryCount:omenCryCount,noAudioFallback:distantCall(null)===false};
+ actor.position.copy(saved.position);inInn=saved.inside;Object.assign(omenState,state);omenSeed=oldSeed;console.info('DISTANT_SMOKE',JSON.stringify(report));return report;
+}
+
 // Local low-opacity ground haze in valleys and wet flats, not camera-facing sprites.
 const haze=new THREE.InstancedMesh(new THREE.SphereGeometry(1,8,4),new THREE.MeshBasicMaterial({color:0xa8bcb0,transparent:true,opacity:.035,depthWrite:false}),24);
 for(let i=0;i<24;i++){const x=300+random()*220,z=330+random()*430;dummy.position.set(x,terrainHeight(x,z)+1.2,z);dummy.rotation.set(0,0,0);dummy.scale.set(35,1.5,28);dummy.updateMatrix();haze.setMatrixAt(i,dummy.matrix);}outdoor.add(haze);
@@ -921,7 +1002,7 @@ function tick(now){
  simulate(movementIntent(),keys.has('ShiftLeft')||keys.has('ShiftRight'),dt);
  for(const enemy of enemies)updateGoblin(dt,enemy);
  updateProjectiles(dt);
- updateView(dt);updateEnemyPlates();innCutaway(performance.now()/1000);squareAtmosphere();renderer.render(scene,camera);frame=requestAnimationFrame(tick);
+ advanceDistant(dt);updateView(dt);updateEnemyPlates();innCutaway(performance.now()/1000);squareAtmosphere();renderer.render(scene,camera);frame=requestAnimationFrame(tick);
 }
 updateView(0);frame=requestAnimationFrame(tick);
 // Read-only diagnostics for live verification; no simulation depends on this view.
