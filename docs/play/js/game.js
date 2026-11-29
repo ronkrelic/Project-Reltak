@@ -57,10 +57,10 @@ applyTheme(settings.theme);
 document.documentElement.dataset.reduceMotion=String(settings.reduceMotion);
 
 // One rested life; unavailable storage deliberately leaves the session untouched.
-const SAVE_KEY='reltak.rest',SAVE_VERSION=1;
+const SAVE_KEY='reltak.rest',SAVE_VERSION=2;
 function readRest(){try{const s=JSON.parse(localStorage.getItem(SAVE_KEY));
  const integer=(v,max)=>Number.isSafeInteger(v)&&v>=0&&v<=max;
- if(!s||s.version!==SAVE_VERSION||!integer(s.day,1000000)||s.moon!==(5+s.day)%8||s.seconds!==400||
+ if(!s||![1,SAVE_VERSION].includes(s.version)||!integer(s.day,1000000)||s.moon!==(5+s.day)%8||s.seconds!==400||
  !Array.isArray(s.position)||s.position.length!==3||s.position.some((v,i)=>v!==[-43.2,0,-6.5][i])||
  !Number.isFinite(s.hp)||s.hp<=0||s.focus!==2||!integer(s.gold,Number.MAX_SAFE_INTEGER)||!integer(s.beads,Number.MAX_SAFE_INTEGER)||
  typeof s.lantern?.owned!=='boolean'||typeof s.lantern?.raised!=='boolean'||s.lantern.raised&&!s.lantern.owned||
@@ -68,6 +68,8 @@ function readRest(){try{const s=JSON.parse(localStorage.getItem(SAVE_KEY));
  (!s.bounty.accepted&&(s.bounty.kills!==0||s.bounty.claimed))||(s.bounty.claimed&&s.bounty.kills!==5)||
  !['Warrior','Ranger','Mage'].includes(s.character?.class)||!['Human','Elf','Orc'].includes(s.character?.race)||
  !Array.isArray(s.camp)||s.camp.length||!Array.isArray(s.combat)||!s.combat.every(k=>Number.isInteger(k)&&k>=1&&k<=9))return null;
+ if(s.version===1)s.survival={fires:[0,0,0]};
+ if(!s.survival||!Array.isArray(s.survival.fires)||s.survival.fires.length!==3||s.survival.fires.some(v=>!Number.isFinite(v)||v<0))return null;
  return s;
  }catch{return null;}}
 const continuedRest=new URLSearchParams(location.search).get('resume')==='1'?readRest():null;
@@ -1035,7 +1037,7 @@ function tick(now){
  simulate(movementIntent(),keys.has('ShiftLeft')||keys.has('ShiftRight'),dt);
  for(const enemy of enemies)updateGoblin(dt,enemy);
  updateProjectiles(dt);
- if(!resting)advanceWorldTime(clockDelta);restPrompt.hidden=!canRest();advanceMeteors(dt);advanceDistant(dt);advanceMarsh(dt);advanceClouds(dt);advanceWildlife(dt);advanceAmbience(dt);advanceFarm(dt);advanceKeeper(dt);advanceCat(dt);advanceRoutines(dt);advanceCompany(dt);advanceEconomy(dt);advanceLoot(dt);advanceRumors(dt);advanceHammer(dt);advanceTownSounds(dt);updateView(dt);updateEnemyPlates();innCutaway(performance.now()/1000);squareAtmosphere();renderer.render(scene,camera);frame=requestAnimationFrame(tick);
+ if(!resting)advanceWorldTime(clockDelta);restPrompt.hidden=!canRest();advanceMeteors(dt);advanceDistant(dt);advanceMarsh(dt);advanceClouds(dt);advanceWildlife(dt);advanceAmbience(dt);advanceFarm(dt);advanceKeeper(dt);advanceCat(dt);advanceRoutines(dt);advanceCompany(dt);advanceEconomy(dt);advanceSurvival(dt);advanceLoot(dt);advanceRumors(dt);advanceHammer(dt);advanceTownSounds(dt);updateView(dt);updateEnemyPlates();innCutaway(performance.now()/1000);squareAtmosphere();renderer.render(scene,camera);frame=requestAnimationFrame(tick);
 }
 updateView(0);frame=requestAnimationFrame(tick);
 // Read-only diagnostics for live verification; no simulation depends on this view.
@@ -1843,9 +1845,31 @@ export function nightVisibilitySmoke(){
 }
 
 // Commit only after the dawn and restorative state have completed, under the fade.
-function restState(){return {version:SAVE_VERSION,day:worldDawns,moon:moonPhase(),seconds:worldSeconds,position:actor.position.toArray(),hp:playerHP,focus,gold,beads:roughBeads,lantern:{owned:lanternOwned,raised:lanternRaised},bounty:{...bounty},character:{...character},camp:[...spentCamp],combat:[...spentCombat]};}
+function restState(){return {version:SAVE_VERSION,survival:saveSurvival(),day:worldDawns,moon:moonPhase(),seconds:worldSeconds,position:actor.position.toArray(),hp:playerHP,focus,gold,beads:roughBeads,lantern:{owned:lanternOwned,raised:lanternRaised},bounty:{...bounty},character:{...character},camp:[...spentCamp],combat:[...spentCombat]};}
 function writeRest(){try{localStorage.setItem(SAVE_KEY,JSON.stringify(restState()));return true;}catch{return false;}}
-function restoreRest(s){worldDawns=s.day;worldSeconds=s.seconds;playerHP=Math.min(stats.hp,s.hp);focus=s.focus;gold=s.gold;roughBeads=s.beads;lanternOwned=s.lantern.owned;lanternRaised=s.lantern.raised;Object.assign(bounty,s.bounty);spentCamp.clear();spentCombat.clear();for(const k of s.combat)if(kit.some(a=>a.key===k))spentCombat.add(k);inInn=true;interiorKind='inn';actor.position.set(...innSpawn);view.anchor.copy(actor.position).y+=CAMERA_HEAD_HEIGHT;shopPanel.querySelector('[data-trade=lantern]').disabled=lanternOwned;updateBars();refreshAbilities();economyHUD();updateCarriedLantern();squareAtmosphere();updateView(0);}
+function restoreRest(s){restoreSurvival(s.survival);worldDawns=s.day;worldSeconds=s.seconds;playerHP=Math.min(stats.hp,s.hp);focus=s.focus;gold=s.gold;roughBeads=s.beads;lanternOwned=s.lantern.owned;lanternRaised=s.lantern.raised;Object.assign(bounty,s.bounty);spentCamp.clear();spentCombat.clear();for(const k of s.combat)if(kit.some(a=>a.key===k))spentCombat.add(k);inInn=true;interiorKind='inn';actor.position.set(...innSpawn);view.anchor.copy(actor.position).y+=CAMERA_HEAD_HEIGHT;shopPanel.querySelector('[data-trade=lantern]').disabled=lanternOwned;updateBars();refreshAbilities();economyHUD();updateCarriedLantern();squareAtmosphere();updateView(0);}
+
+// Quiet survival: proximity belongs to the actor, never the camera. No save interaction here.
+const FIRE_SECONDS=300;
+const survivalNow=()=>worldDawns*1200+worldSeconds+(worldSeconds<300?1200:0);
+const survivalRoot=new THREE.Group();outdoor.add(survivalRoot);
+const survivalPose=new THREE.Object3D();
+const ringSites=[[58,278],[-48,92],[126,-120]];
+const ringBatch=new THREE.InstancedMesh(new THREE.DodecahedronGeometry(1,0),new THREE.MeshStandardMaterial({color:0x777268,roughness:1}),24);survivalRoot.add(ringBatch);ringBatch.raycast=()=>{};
+const fires=ringSites.map(([x,z],i)=>{const y=terrainHeight(x,z);for(let k=0;k<8;k++){const a=k*Math.PI/4;survivalPose.position.set(x+Math.cos(a)*.7,y+.13,z+Math.sin(a)*.7);survivalPose.scale.set(.27,.18,.23);survivalPose.updateMatrix();ringBatch.setMatrixAt(i*8+k,survivalPose.matrix);}const material=new THREE.MeshStandardMaterial({color:0xdc7030,emissive:0xff852e,emissiveIntensity:1.2,roughness:1});const flame=new THREE.Mesh(new THREE.ConeGeometry(.32,.8,5),material);flame.position.set(x,y+.48,z);flame.visible=false;flame.raycast=()=>{};survivalRoot.add(flame);const light=new THREE.PointLight(0xffb369,0,7,2);light.position.set(x,y+.7,z);light.castShadow=false;outdoor.add(light);return {x,z,until:0,flame,light,audio:null,gain:0};});
+const survivalPanel=document.createElement('div');survivalPanel.style.cssText='position:fixed;bottom:90px;left:18px;z-index:46;max-width:min(90%,420px);padding:8px;background:var(--ui-panel-mid,#171b20ee);color:var(--ui-text,#eadcc0);border:1px solid var(--ui-accent,#a89672)';survivalPanel.setAttribute('aria-label','Nearby supplies');document.body.append(survivalPanel);
+function supplyButton(label,fn){const b=document.createElement('button');b.textContent=label;b.style.cssText='margin:4px;padding:8px;color:inherit;background:transparent;border:1px solid currentColor';b.onclick=()=>{fn();advanceSurvival(0);};survivalPanel.append(b);return b;}
+function supplyNear(o,r=3){return !inInn&&!playerDead&&!resting&&Math.hypot(actor.position.x-o.x,actor.position.z-o.z)<r;}
+function fireLit(f){return f.until>survivalNow();}
+function toggleFire(f){if(!supplyNear(f))return false;f.until=fireLit(f)?0:survivalNow()+FIRE_SECONDS;log('FIRE',fireLit(f)?'The fire catches.':'The embers settle.');return true;}
+const fireButton=supplyButton('Light fire',()=>{const f=fires.find(f=>supplyNear(f));if(f)toggleFire(f);});
+function fireAudio(f){if(f.audio||!ambience)return;try{const c=ambience.context,s=c.createBufferSource(),filter=c.createBiquadFilter(),g=c.createGain();s.buffer=ambience.buses.wind.source.buffer;s.loop=true;filter.type='highpass';filter.frequency.value=650;g.gain.value=0;s.connect(filter);filter.connect(g);g.connect(c.destination);s.start();f.audio={source:s,gain:g};}catch{}}
+function advanceFires(){for(let i=0;i<fires.length;i++){const f=fires[i],lit=fireLit(f),pulse=.86+.09*Math.sin(ambientClock*13+i)+.05*Math.sin(ambientClock*27+i);f.flame.visible=lit;f.flame.scale.set(pulse,.85+.25*pulse,pulse);f.flame.material.emissiveIntensity=1.1*pulse;f.light.intensity=lit&&!inInn?.65*pulse:0;f.gain=lit&&!inInn?.006*Math.max(0,1-Math.hypot(actor.position.x-f.x,actor.position.z-f.z)/22)**2*pulse:0;fireAudio(f);try{f.audio?.gain.gain.setTargetAtTime(f.gain,ambience.context.currentTime,.12);}catch{}}const f=fires.find(f=>supplyNear(f));fireButton.hidden=!f;fireButton.textContent=f&&fireLit(f)?'Extinguish fire':'Light fire';}
+function advanceSurvival(dt){advanceFires();survivalPanel.hidden=![...survivalPanel.children].some(b=>!b.hidden);}
+function saveSurvival(){return {fires:fires.map(f=>fireLit(f)?f.until:0)};}
+function restoreSurvival(s){fires.forEach((f,i)=>f.until=s?.fires?.[i]||0);advanceSurvival(0);}
+export function survivalReport(){return {now:survivalNow(),fires:fires.map(f=>({x:f.x,z:f.z,lit:fireLit(f),until:f.until,intensity:f.light.intensity,scale:f.flame.scale.toArray(),gain:f.gain,lights:1,shadow:f.light.castShadow})),issues:[...economyIssues]};}
+
 if(continuedRest)restoreRest(continuedRest);
 export function persistenceReport(){return {key:SAVE_KEY,valid:!!readRest(),state:restState(),issues:[...economyIssues]};}
 export async function persistenceSmoke(stage='earn'){
