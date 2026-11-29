@@ -318,12 +318,21 @@
       timer = setTimeout(function () { toast.classList.remove('show'); }, 2600);
     }
 
+    const restKey='reltak.rest';
+    function savedRest(){try{const s=JSON.parse(localStorage.getItem(restKey));return s&&s.version===1&&Number.isSafeInteger(s.day)&&s.day>=0&&s.moon===(5+s.day)%8&&s.seconds===400&&s.character&&s.bounty&&s.lantern?s:null;}catch{return null;}}
+    const continueButton=document.querySelectorAll('.menu-inner button')[1];
+    function refreshRest(){const available=!!savedRest();continueButton.classList.toggle('dim',!available);continueButton.setAttribute('aria-disabled',String(!available));}
+    refreshRest();window.addEventListener('pageshow',refreshRest);window.addEventListener('storage',refreshRest);
     document.querySelectorAll('.menu-inner button').forEach(function (btn) {
       btn.addEventListener('click', function () {
         if (btn.classList.contains('primary')) {
+          let exists=false;try{exists=localStorage.getItem(restKey)!==null;}catch{}
+          if(exists&&!confirm('Begin again? The saved rest will be lost.'))return;
+          try{localStorage.removeItem(restKey);}catch{}
           window.location.href = 'character-creation.html';
           return;
         }
+        if(btn===continueButton){if(savedRest())window.location.href='game.html?resume=1';else{refreshRest();report('No saved rest.');}return;}
         if (btn.id === 'open-settings') return;
         report(btn.getAttribute('data-message') || (btn.textContent.trim() + ' clicked'));
       });
