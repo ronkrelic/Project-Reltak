@@ -1525,7 +1525,7 @@ const auroraUniforms={time:{value:0},opacity:{value:0}};
 const auroraMat=new THREE.ShaderMaterial({uniforms:auroraUniforms,transparent:true,depthWrite:false,side:THREE.DoubleSide,blending:THREE.AdditiveBlending,vertexShader:'varying vec2 v;uniform float time;void main(){v=uv;vec3 p=position;p.y+=18.*sin(uv.x*13.+time*.035)+9.*sin(uv.x*29.-time*.02);gl_Position=projectionMatrix*modelViewMatrix*vec4(p,1.);}',fragmentShader:'varying vec2 v;uniform float time;uniform float opacity;void main(){float edge=sin(v.x*3.14159);float a=pow(sin(v.y*3.14159),2.)*edge*edge*(.65+.35*sin(v.x*62.+time*.04));vec3 c=mix(vec3(.25,.68,.39),vec3(.83,.68,.27),v.y);gl_FragColor=vec4(c,a*opacity*.22); }'});
 const auroraBands=new THREE.Group();nightSky.add(auroraBands);
 for(let i=0;i<3;i++){const band=new THREE.Mesh(new THREE.PlaneGeometry(950,90,48,1),auroraMat);band.position.set((i-1)*110,260+i*68,-670-i*35);band.rotation.y=(i-1)*.12;band.raycast=()=>{};auroraBands.add(band);}
-function updateAurora(night){auroraUniforms.time.value=worldDawns*1200+worldSeconds;auroraUniforms.opacity.value=auroraNight()?night:0;auroraBands.visible=!inInn&&auroraNight()&&night>.001;}
+function updateAurora(night){auroraUniforms.time.value=worldDawns*1200+worldSeconds;auroraUniforms.opacity.value=auroraNight()?nightSkyFade(night):0;auroraBands.visible=!inInn&&auroraUniforms.opacity.value>.001;}
 
 
 const meteorPositions=new Float32Array(9),meteorColors=new Float32Array([0,0,0,.5,.55,.65,1,.91,.72]);
@@ -1547,7 +1547,8 @@ const fireflyVertices=[];fireflySites.forEach(([x,z])=>fireflyVertices.push(x,te
 const fireflyGeo=new THREE.BufferGeometry();fireflyGeo.setAttribute('position',new THREE.Float32BufferAttribute(fireflyVertices,3));fireflyGeo.setAttribute('seed',new THREE.Float32BufferAttribute(fireflySites.map((_,i)=>i*2.39996),1));
 const fireflyUniforms={time:{value:0},opacity:{value:0}};
 const fireflies=new THREE.Points(fireflyGeo,new THREE.ShaderMaterial({uniforms:fireflyUniforms,transparent:true,depthWrite:false,blending:THREE.AdditiveBlending,vertexShader:'attribute float seed;uniform float time;varying float pulse;void main(){vec3 p=position;p+=vec3(sin(time*.31+seed)*.65,sin(time*.43+seed)*.32,cos(time*.27+seed)*.65);pulse=pow(.5+.5*sin(time*.7+seed),2.);vec4 mv=modelViewMatrix*vec4(p,1.);gl_PointSize=clamp(85./max(1.,-mv.z),1.,6.);gl_Position=projectionMatrix*mv;}',fragmentShader:'uniform float opacity;varying float pulse;void main(){float d=length(gl_PointCoord-.5)*2.;if(d>1.)discard;gl_FragColor=vec4(1.,.7,.23,(1.-d)*(1.-d)*pulse*opacity); }'}));outdoor.add(fireflies);fireflies.raycast=()=>{};
-function updateFireflies(night){fireflies.visible=!inInn&&night>.8;fireflyUniforms.opacity.value=smooth((night-.8)/.2);fireflyUniforms.time.value=worldDawns*1200+worldSeconds;}
+function nightSkyFade(night){const t=cycleState().t;return night*(t<400?1-smooth((t-250)/50):1);}
+function updateFireflies(night){const fade=nightSkyFade(night);fireflies.visible=!inInn&&fade>.001;fireflyUniforms.opacity.value=smooth((night-.8)/.2)*fade;fireflyUniforms.time.value=worldDawns*1200+worldSeconds;}
 
 
 let lanternOwned=false,lanternRaised=false;
@@ -1758,7 +1759,7 @@ if(['economy','night'].includes(new URLSearchParams(location.search).get('smoke'
  cancelAnimationFrame(frame);
  const transcript={at:new Date().toISOString(),initial:snapshot()};
  try{
- transcript.night=await nightSkySmoke();transcript.economy=economySmoke();transcript.bounty=bountySmoke();transcript.interiors=townInteriorSmoke();transcript.gameplay=gameplaySmoke();transcript.fences=terrainDetailSmoke();transcript.expedition=expeditionSmoke();transcript.terrain=terrainPlacementReport();transcript.cycle=cycleRegressionSmoke();transcript.rest=await restSmoke();transcript.company=townLifeSmoke();transcript.environment=environmentSmoke();transcript.audio=await environmentAudioSmoke();
+ transcript.night=await nightSkySmoke();transcript.visibility=nightVisibilitySmoke();transcript.economy=economySmoke();transcript.bounty=bountySmoke();transcript.interiors=townInteriorSmoke();transcript.gameplay=gameplaySmoke();transcript.fences=terrainDetailSmoke();transcript.expedition=expeditionSmoke();transcript.terrain=terrainPlacementReport();transcript.cycle=cycleRegressionSmoke();transcript.rest=await restSmoke();transcript.company=townLifeSmoke();transcript.environment=environmentSmoke();transcript.audio=await environmentAudioSmoke();
  transcript.counterPerformance=[];const saved={p:actor.position.clone(),inside:inInn,kind:interiorKind,seconds:worldSeconds};for(const seconds of [600,1100])for(const kind of ['square','tavern']){worldSeconds=seconds;inInn=kind==='tavern';interiorKind='tavern';actor.position.set(kind==='square'?80:40,0,0);squareAtmosphere();updateView(1);renderer.render(scene,camera);transcript.counterPerformance.push({seconds,kind,calls:renderer.info.render.calls,triangles:renderer.info.render.triangles});}actor.position.copy(saved.p);inInn=saved.inside;interiorKind=saved.kind;worldSeconds=saved.seconds;squareAtmosphere();
  }catch(e){transcript.error=String(e);console.error('ECONOMY_REGRESSION',e);}
  transcript.consoleIssues=[...economyIssues];transcript.noAudioContext=typeof window.AudioContext==='undefined'&&typeof window.webkitAudioContext==='undefined';const download=document.createElement('a');download.textContent='Save transcript';download.download='economy-smoke.txt';download.href=URL.createObjectURL(new Blob([JSON.stringify(transcript,null,2)],{type:'text/plain'}));download.style.cssText='position:fixed;left:10px;top:80px;z-index:9999';document.body.append(download);const saveLog=document.createElement('button');saveLog.textContent='Save log';saveLog.style.cssText='position:fixed;left:10px;top:110px;z-index:9999';saveLog.addEventListener('click',downloadLog);document.body.append(saveLog);const output=document.createElement('script');output.id='economy-smoke-result';output.type='application/json';output.textContent=JSON.stringify(transcript);document.body.append(output);console.info('ECONOMY_REGRESSION_COMPLETE',JSON.stringify(transcript));
@@ -1806,4 +1807,16 @@ export async function nightSkySmoke(){
  out.performance.push({seconds,raised,stage,calls,baseline,delta:calls-baseline});}}
  out.terrain=terrainPlacementReport();out.shadows=renderer.shadowMap.enabled;return out;
  }finally{worldSeconds=saved.seconds;worldDawns=saved.dawns;inInn=saved.inside;interiorKind=saved.kind;actor.position.copy(saved.p);gold=saved.gold;lanternOwned=saved.owned;lanternRaised=saved.raised;view.distance=saved.distance;view.targetDistance=saved.target;shopPanel.querySelector('[data-trade=lantern]').disabled=lanternOwned;squareAtmosphere();economyHUD();}
+}
+
+export function nightVisibilitySmoke(){
+ const saved={seconds:worldSeconds,dawns:worldDawns,inside:inInn,kind:interiorKind,p:actor.position.clone(),cp:camera.position.clone(),cq:camera.quaternion.clone(),wait:meteorWait,age:meteorAge};const out={interiors:[],dawn:[],render:[]};
+ try{
+ inInn=false;worldSeconds=1100;worldDawns=0;actor.position.set(80,0,0);camera.position.set(80,2,0);camera.lookAt(80,332,-700);squareAtmosphere();meteorWait=0;advanceMeteors(.01);
+ for(const kind of ['', 'inn','tavern','ruin']){inInn=!!kind;interiorKind=kind||'inn';squareAtmosphere();advanceMeteors(0);out.interiors.push({kind:kind||'outdoors',sky:nightSky.visible,aurora:auroraBands.visible&&nightSky.visible,streak:meteor.visible&&nightSky.visible,streakAge:meteorAge,fireflies:fireflies.visible&&outdoor.visible,hemisphere:worldHemisphere.intensity});}
+ inInn=false;for(const t of [250,275,299,300,325,375]){worldSeconds=t;squareAtmosphere();out.dawn.push({t,auroraAlpha:auroraUniforms.opacity.value,fireflyAlpha:fireflyUniforms.opacity.value});}
+ worldSeconds=1100;squareAtmosphere();advanceMeteors(0);
+ for(const [label,target] of [['north aurora',new THREE.Vector3(0,330,-700)],['active streak',meteorStart]]){camera.lookAt(target.clone().add(camera.position));squareAtmosphere();renderer.render(scene,camera);const calls=renderer.info.render.calls;const objects=[auroraBands,meteor,fireflies],vis=objects.map(o=>o.visible),counts=[];for(const o of objects){o.visible=false;renderer.render(scene,camera);counts.push(calls-renderer.info.render.calls);o.visible=vis[objects.indexOf(o)];}out.render.push({label,calls,auroraDraws:counts[0],streakDraws:counts[1],fireflyDraws:counts[2]});}
+ out.lifetime=meteorAge;advanceMeteors(.86);out.expired=!meteor.visible;out.consoleIssues=[...economyIssues];return out;
+ }finally{worldSeconds=saved.seconds;worldDawns=saved.dawns;inInn=saved.inside;interiorKind=saved.kind;actor.position.copy(saved.p);camera.position.copy(saved.cp);camera.quaternion.copy(saved.cq);meteorWait=saved.wait;meteorAge=saved.age;squareAtmosphere();}
 }
