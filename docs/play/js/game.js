@@ -145,7 +145,7 @@ const crowns=new THREE.InstancedMesh(new THREE.ConeGeometry(2.8,1,7),new THREE.M
 const dummy=new THREE.Object3D();treeSites.forEach(([x,y,z,h],i)=>{dummy.position.set(x,y+h*.25,z);dummy.scale.set(1,h*.5,1);dummy.updateMatrix();trunks.setMatrixAt(i,dummy.matrix);dummy.position.y=y+h*.66;dummy.scale.set(h/8,h*.75,h/8);dummy.updateMatrix();crowns.setMatrixAt(i,dummy.matrix);});outdoor.add(trunks,crowns);
 // Broken stone shell on the western hills; interior detail intentionally deferred.
 const ruin=new THREE.InstancedMesh(new THREE.BoxGeometry(2,2,1.5),new THREE.MeshStandardMaterial({color:0x777d70,roughness:1}),32);
-for(let i=0;i<32;i++){const a=i/32*Math.PI*2,x=-460+Math.cos(a)*10,z=20+Math.sin(a)*10;dummy.position.set(x,terrainHeight(x,z)+1+(i%3)*.25,z);dummy.scale.set(1,1+(i%3)*.25,1);dummy.rotation.y=-a;dummy.updateMatrix();ruin.setMatrixAt(i,dummy.matrix);}outdoor.add(ruin);
+for(let i=0;i<32;i++){const a=i/32*Math.PI*2,x=-460+Math.cos(a)*10,z=20+Math.sin(a)*10;dummy.position.set(x,terrainHeight(x,z)+1+(i%3)*.25,z);dummy.scale.set(i===0||i===1||i===31?0:1,1+(i%3)*.25,1);dummy.rotation.y=-a;dummy.updateMatrix();ruin.setMatrixAt(i,dummy.matrix);}outdoor.add(ruin);
 
 // Distant scenery only. Independent session-seeded stream never perturbs terrain RNG.
 // Outdoor seconds: first perch 18-55s, then bare 95-210s / perched 35-85s
@@ -371,8 +371,8 @@ innBox(4.3,1.29,5.2,.025,.015,.35,0x684b34);
 innLamp(3.8,2.6,5.5);innLamp(0,2.8,-3);innLamp(0,2.8,3);
 furnishingRoot=tavernRoot;
 const townDoors=[{kind:'inn',outside:[55,-11.8],arrival:[55,-10.6],inside:[-40,0,9.4],exitZ:10.3},
- {kind:'tavern',outside:[80,-12],arrival:[80,-10.7],inside:[40,0,6.8],exitZ:7.4}];
-function enterInterior(kind){const d=townDoors.find(d=>d.kind===kind);doorFade();interiorKind=kind;inInn=true;inSquare=false;jumpAirborne=false;jumpVelocity=0;actor.position.set(...d.inside);view.anchor.copy(actor.position).y+=CAMERA_HEAD_HEIGHT;log('SESSION','Inside the '+kind+'.');}
+ {kind:'tavern',outside:[80,-12],arrival:[80,-10.7],inside:[40,0,6.8],exitZ:7.4}, {kind:'ruin',outside:[-449,20],arrival:[-447.8,20],inside:[120,0,6.8],exitZ:7.4}];
+function enterInterior(kind){const d=townDoors.find(d=>d.kind===kind);doorFade();interiorKind=kind;inInn=true;inSquare=false;jumpAirborne=false;jumpVelocity=0;actor.position.set(...d.inside);view.anchor.copy(actor.position).y+=CAMERA_HEAD_HEIGHT;log('SESSION','Inside.');}
 // Exterior slice: neutral architecture, world-space collision, no camera assumptions.
 const squareRoot=new THREE.Group(),squareSolids=[],squareRoofs=[];
 squareRoot.position.x=80;scene.add(squareRoot);let inSquare=false;
@@ -501,7 +501,7 @@ morning.shadow.mapSize.set(1024,1024);Object.assign(morning.shadow.camera,{left:
 function squareEnter(){const d=townDoors.find(d=>d.kind===interiorKind);doorFade();inInn=false;inSquare=false;actor.position.set(d.arrival[0],terrainHeight(...d.arrival),d.arrival[1]);view.anchor.copy(actor.position).y+=CAMERA_HEAD_HEIGHT;log('SESSION','Outside.');}
 function squareAtmosphere(){
  outdoor.visible=!inInn;squareRoot.visible=!inInn;morning.visible=!inInn;moon.visible=inInn;moonlight.visible=inInn;
- innRoot.visible=inInn&&interiorKind==='inn';tavernRoot.visible=inInn&&interiorKind==='tavern';
+ innRoot.visible=inInn&&interiorKind==='inn';tavernRoot.visible=inInn&&interiorKind==='tavern';ruinRoom.visible=inInn&&interiorKind==='ruin';
  scene.background.setHex(inInn?0x080f22:0xb9c4b4);scene.fog.color.copy(scene.background);
  scene.fog.near=inInn?22:100;scene.fog.far=inInn?85:1100;
  for(const roof of squareRoofs)roof.visible=true;
@@ -1302,3 +1302,22 @@ worldBatch(coastRoot,new THREE.BoxGeometry(1,1,1),coastWood,shoreBoxes,'shore ti
 worldBatch(coastRoot,new THREE.BoxGeometry(1,1,1),coastWood,shorePosts,'posts');
 worldBatch(coastRoot,new THREE.BoxGeometry(1,1,1),coastStone,shoreStone,'foundation');
 export function coastReport(){return {...worldBuild,anchorHeightError:Math.max(...worldBuild.anchors.map(([x,y,z])=>Math.abs(y-terrainHeight(x,z)))),roadArrivalClear:shoreBoxes.concat(shorePosts,shoreStone).every(r=>r[0]+r[3]/2<540||Math.abs(r[2]-20)>r[5]/2+2),shadows:renderer.shadowMap.enabled,drawCalls:renderer.info.render.calls};}
+
+// One unnamed chamber, sharing the existing threshold/fade movement path.
+const ruinRoom=new THREE.Group();ruinRoom.position.x=120;scene.add(ruinRoom);
+const chamberRows=[],chamberDebris=[],chamberBeams=[];
+function chamberBlock(x,y,z,w,h,d,solid=true){chamberRows.push([x,y,z,w,h,d]);if(solid)innSolids.push({kind:'ruin',x,z,w,d,y:y-h/2,top:y+h/2});}
+chamberBlock(0,-.15,0,12,.3,12,false);
+chamberBlock(-6,2,0,.35,4,12);chamberBlock(6,2,0,.35,4,12);chamberBlock(0,2,-6,12,4,.35);
+chamberBlock(-3.65,2,6,4.7,4,.35);chamberBlock(3.65,2,6,4.7,4,.35);chamberBlock(0,3.7,6,2.6,.6,.35);
+for(let i=0;i<18;i++){const a=i*2.4,x=Math.cos(a)*(3.5+i%2),z=Math.sin(a)*4;chamberDebris.push([x,.18+(i%3)*.07,z,.35+(i%4)*.12,.35+(i%3)*.14,.45,i]);}
+chamberBeams.push([-3,.35,-3,4,.35,.4,.4],[3,.3,-3,3.2,.3,.4,-.6]);
+worldBatch(ruinRoom,new THREE.BoxGeometry(1,1,1),coastStone,chamberRows,'chamber stone');
+worldBatch(ruinRoom,new THREE.DodecahedronGeometry(1,0),coastStone,chamberDebris,'chamber rubble');
+worldBatch(ruinRoom,new THREE.BoxGeometry(1,1,1),new THREE.MeshStandardMaterial({color:0x302c28,roughness:1}),chamberBeams,'fallen beams');
+const relicMaterial=new THREE.MeshStandardMaterial({color:0x424d49,emissive:0x657b69,emissiveIntensity:.12,roughness:1});
+const relic=worldBatch(ruinRoom,new THREE.CylinderGeometry(.36,.68,2.4,5),relicMaterial,[[0,1.25,0,1,1,1,.3]],'relic');
+innSolids.push({kind:'ruin',x:0,z:0,w:1.4,d:1.4,y:0,top:2.5});
+const chamberScorch=worldBatch(ruinRoom,new THREE.CylinderGeometry(1,1,.012,10),new THREE.MeshStandardMaterial({color:0x292924,roughness:1,transparent:true,opacity:.7}),[[-1,.012,3,1.6,1,1.1],[1,.012,1.8,1.1,1,1.6],[0,.012,-1,2,1,1.2]],'interior scorch');
+const chamberGlow=new THREE.PointLight(0xa5bca2,9,10,2);chamberGlow.position.set(0,2.8,0);ruinRoom.add(chamberGlow);
+export function chamberReport(){const r=new THREE.Raycaster(new THREE.Vector3(120,1.2,4),new THREE.Vector3(0,0,-1));return {door:townDoors[2],relic:[120,1.25,0],rayHits:r.intersectObject(relic,true).length,walls:innSolids.filter(s=>s.kind==='ruin'),enemiesInside:enemies.filter(e=>e.group.parent===ruinRoom).length};}
