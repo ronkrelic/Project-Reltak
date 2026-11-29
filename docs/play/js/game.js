@@ -1540,6 +1540,15 @@ function advanceMeteors(dt){
  for(let i=0;i<3;i++){const age=Math.max(0,meteorAge-(2-i)*.075);meteorPositions[i*3]=meteorStart.x+meteorVelocity.x*age;meteorPositions[i*3+1]=meteorStart.y+meteorVelocity.y*age;meteorPositions[i*3+2]=meteorStart.z+meteorVelocity.z*age;}meteorGeo.attributes.position.needsUpdate=true;
 }
 
+
+const fireflySites=[];for(let i=0;i<12;i++){const a=i*2.39996;fireflySites.push([80+Math.cos(a)*(10+i%4*3),320+Math.sin(a)*(10+i%4*3)]);}
+for(const [x,y,z] of treeSites){if(fireflySites.length>=36)break;if(z>170&&z<365&&Math.abs(x-80)>35&&Math.abs(x-80)<125&&terrainHeight(x,z)>0)fireflySites.push([x+1.5,z+1.5]);}
+const fireflyVertices=[];fireflySites.forEach(([x,z])=>fireflyVertices.push(x,terrainHeight(x,z)+1,z));
+const fireflyGeo=new THREE.BufferGeometry();fireflyGeo.setAttribute('position',new THREE.Float32BufferAttribute(fireflyVertices,3));fireflyGeo.setAttribute('seed',new THREE.Float32BufferAttribute(fireflySites.map((_,i)=>i*2.39996),1));
+const fireflyUniforms={time:{value:0},opacity:{value:0}};
+const fireflies=new THREE.Points(fireflyGeo,new THREE.ShaderMaterial({uniforms:fireflyUniforms,transparent:true,depthWrite:false,blending:THREE.AdditiveBlending,vertexShader:'attribute float seed;uniform float time;varying float pulse;void main(){vec3 p=position;p+=vec3(sin(time*.31+seed)*.65,sin(time*.43+seed)*.32,cos(time*.27+seed)*.65);pulse=pow(.5+.5*sin(time*.7+seed),2.);vec4 mv=modelViewMatrix*vec4(p,1.);gl_PointSize=clamp(85./max(1.,-mv.z),1.,6.);gl_Position=projectionMatrix*mv;}',fragmentShader:'uniform float opacity;varying float pulse;void main(){float d=length(gl_PointCoord-.5)*2.;if(d>1.)discard;gl_FragColor=vec4(1.,.7,.23,(1.-d)*(1.-d)*pulse*opacity); }'}));outdoor.add(fireflies);fireflies.raycast=()=>{};
+function updateFireflies(night){fireflies.visible=!inInn&&night>.8;fireflyUniforms.opacity.value=smooth((night-.8)/.2);fireflyUniforms.time.value=worldDawns*1200+worldSeconds;}
+
 const townNightLights=[];squareRoot.traverse(o=>{if(o.isPointLight)townNightLights.push(o);});
 const cycleA=new THREE.Color(),cycleB=new THREE.Color();
 function cycleBlend(a,b,t){return cycleA.setHex(a).lerp(cycleB.setHex(b),t);}
@@ -1551,7 +1560,7 @@ function applyDaylight(){
  morning.intensity=mix(4);morning.color.copy(cycleBlend(a[5],b[5],f));
  const arc=(t-300)/700*Math.PI;morning.position.set(80-500*Math.cos(arc),Math.max(12,500*Math.sin(arc)),-200);morning.target.position.set(80,0,0);
  nightSky.position.copy(camera.position);nightMoon.position.set(-400,650,-700);nightMoon.quaternion.copy(camera.quaternion);moonUniforms.phase.value=moonPhase();moonUniforms.opacity.value=night;nightMoon.material.opacity=night;nightStars.material.opacity=night*.85;nightSky.visible=!inInn&&night>.001;
- updateAurora(night);
+ updateAurora(night);updateFireflies(night);
  chapelWindowMaterial.emissiveIntensity=.3+night*2;
  squareGlow.emissiveIntensity=.08+night*1.5;lampMat.emissiveIntensity=.06+night*1.6;
  townNightLights.forEach((o,i)=>{o.intensity=night*9;o.visible=i<2&&night>.001;});
