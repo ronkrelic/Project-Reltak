@@ -1641,9 +1641,9 @@ function trade(kind){
  const hp=playerHP,fp=focus;goldChange(-price,'Buy '+kind);if(kind==='remedy')playerHP=Math.min(stats.hp,playerHP+30);else focus=Math.min(2,focus+1);updateBars();refreshAbilities();log('SHOP',kind+': HP '+hp+' -> '+playerHP+'; Focus '+fp+' -> '+focus);return true;
 }
 shopPanel.addEventListener('click',e=>{const kind=e.target.dataset.trade;if(kind==='close')shopPanel.style.display='none';else if(kind)trade(kind);});
-function economyInteract(){if(nearShop()){if(!shopOpen()){log('SHOP','Closed · 06:00–18:00');return;}keys.clear();if(document.pointerLockElement)document.exitPointerLock();shopPanel.style.display=shopPanel.style.display==='none'?'block':'none';}}
-economyPrompt.addEventListener('click',economyInteract);window.addEventListener('keydown',e=>{if(e.code==='KeyE'&&!e.repeat&&nearShop()){e.preventDefault();economyInteract();}});
-function advanceEconomy(dt){shopKeeper.visible=!inInn&&shopOpen();if(!nearShop()||!shopOpen())shopPanel.style.display='none';economyPrompt.hidden=!nearShop();economyPrompt.textContent=shopOpen()?'Shop':'Closed · 06:00–18:00';economyHUD();}
+function economyInteract(){if(nearDrink()){buyDrink();return;}if(nearShop()){if(!shopOpen()){log('SHOP','Closed · 06:00–18:00');return;}keys.clear();if(document.pointerLockElement)document.exitPointerLock();shopPanel.style.display=shopPanel.style.display==='none'?'block':'none';}}
+economyPrompt.addEventListener('click',economyInteract);window.addEventListener('keydown',e=>{if(e.code==='KeyE'&&!e.repeat&&(nearShop()||nearDrink())){e.preventDefault();economyInteract();}});
+function advanceEconomy(dt){drinkWarmth=Math.max(0,drinkWarmth-dt);drinkGlow.style.opacity=String(.12*drinkWarmth/2.5);shopKeeper.visible=!inInn&&shopOpen();if(!nearShop()||!shopOpen())shopPanel.style.display='none';economyPrompt.hidden=!(nearShop()||nearDrink());economyPrompt.textContent=nearDrink()?'Drink':shopOpen()?'Shop':'Closed · 06:00–18:00';economyHUD();}
 economyHUD();
 
 const lootPickups=[],LOOT_SECONDS=60,LOOT_RADIUS=2.8;
@@ -1663,4 +1663,30 @@ function advanceLoot(dt){
  p.mesh.position.y=p.base+.06*Math.sin(p.age*3);p.mesh.rotation.y+=dt*1.8;p.mesh.material.opacity=Math.min(1,(LOOT_SECONDS-p.age)/5);
  if(!inInn&&!playerDead&&Math.hypot(actor.position.x-p.mesh.position.x,actor.position.z-p.mesh.position.z)<LOOT_RADIUS){if(p.kind==='gold')goldChange(p.amount,'Collect gold');else{const before=roughBeads;roughBeads+=p.amount;log('LOOT','rough bead: '+before+' + '+p.amount+' = '+roughBeads);economyHUD();}removeLoot(i);}
  }
+}
+
+let drinkWarmth=0;
+const drinkGlow=document.createElement('div');drinkGlow.setAttribute('aria-hidden','true');drinkGlow.style.cssText='position:fixed;inset:0;z-index:40;pointer-events:none;background:#d69b57;mix-blend-mode:soft-light;opacity:0';document.body.append(drinkGlow);
+function nearDrink(){return !playerDead&&inInn&&interiorKind==='tavern'&&Math.hypot(actor.position.x-36.1,actor.position.z+3.5)<2.4;}
+function buyDrink(){if(!nearDrink())return false;if(gold<3){log('DRINK','Not enough gold');return false;}const before=playerHP;goldChange(-3,'Drink');playerHP=Math.min(stats.hp,playerHP+8);updateBars();drinkWarmth=2.5;drinkGlow.style.opacity='.12';log('DRINK','HP '+before+' -> '+playerHP+'; warmth 2.5 seconds');return true;}
+export function economyReport(){return {gold,roughBeads,hp:playerHP,maxHP:stats.hp,focus,shopOpen:shopOpen(),hour:cycleState().t/50,nearShop:nearShop(),nearDrink:nearDrink(),warmth:drinkWarmth,warmOpacity:drinkGlow.style.opacity,hud:economyStatus.textContent,pickups:lootPickups.map(p=>({id:p.id,kind:p.kind,amount:p.amount,age:p.age,opacity:p.mesh.material.opacity,position:p.mesh.position.toArray()})),ledger:[...economyLedger]};}
+// Diagnostic simulation uses the same death, respawn, movement, pickup and purchase paths.
+// It deliberately changes session state; reload after running the smoke suite.
+export function economySmoke(){
+ if(!model||enemies.length<8)return {ready:false};
+ const out={ready:true,initial:economyReport(),kills:[],transactions:[],hours:[]};
+ const place=(x,z,kind='')=>{inInn=!!kind;interiorKind=kind||'inn';inSquare=false;playerDead=false;jumpAirborne=false;jumpVelocity=0;actor.position.set(x,kind?0:playerGround(x,z),z);};
+ worldSeconds=400;place(57,5.4);out.emptyPurchase={accepted:trade('remedy'),state:economyReport()};
+ const e=enemies[0];
+ for(let k=0;k<60&&(gold<24||roughBeads<1);k++){
+ if(!e.alive)updateGoblin(RESPAWN_SECONDS+.01,e);place(e.home.x,e.home.z+6);const before=gold,materials=roughBeads;damageGoblin(e.hp,false,e);const dropped=lootPickups.map(p=>({kind:p.kind,amount:p.amount}));
+ for(let i=0;i<42;i++){simulate(new THREE.Vector3(0,0,-1),false,.05);advanceLoot(.05);}
+ out.kills.push({before,materials,dropped,after:gold,afterMaterials:roughBeads,remaining:lootPickups.length,walkedTo:actor.position.toArray(),respawn:e.alive});
+ }
+ place(57,5.4);economyInteract();out.openPanel=shopPanel.style.display;out.transactions.push({kind:'sell',accepted:trade('bead'),state:economyReport()});playerHP=1;focus=0;out.transactions.push({kind:'remedy',accepted:trade('remedy'),state:economyReport()});out.transactions.push({kind:'tonic',accepted:trade('tonic'),state:economyReport()});
+ for(const hour of [5.99,6,12,17.99,18,22]){worldSeconds=hour*50;advanceEconomy(0);const before=gold;out.hours.push({hour,open:shopOpen(),keeperVisible:shopKeeper.visible,closedBuy:shopOpen()?null:trade('tonic'),goldBefore:before,goldAfter:gold,panel:shopPanel.style.display});}
+ place(36.1,-3.5,'tavern');playerHP=1;const before=economyReport();const accepted=buyDrink();out.drink={before,accepted,during:economyReport()};advanceEconomy(2.5);out.drink.after=economyReport();
+ if(!e.alive)updateGoblin(RESPAWN_SECONDS+.01,e);place(e.home.x,e.home.z+7);damageGoblin(e.hp,false,e);advanceLoot(59);const at59=economyReport();advanceLoot(.5);const at595=economyReport();advanceLoot(.5);out.fade={at59,at595,at60:economyReport()};
+ place(57,2);worldSeconds=400;for(let i=0;i<18;i++)simulate(new THREE.Vector3(0,0,1),false,.05);advanceEconomy(0);out.shopWalk={position:actor.position.toArray(),near:nearShop(),groundError:actor.position.y-playerGround(actor.position.x,actor.position.z)};
+ out.final=economyReport();console.info('ECONOMY_SMOKE',JSON.stringify(out));return out;
 }
