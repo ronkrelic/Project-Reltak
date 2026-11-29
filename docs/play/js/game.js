@@ -1008,7 +1008,7 @@ function tick(now){
  simulate(movementIntent(),keys.has('ShiftLeft')||keys.has('ShiftRight'),dt);
  for(const enemy of enemies)updateGoblin(dt,enemy);
  updateProjectiles(dt);
- advanceDistant(dt);advanceMarsh(dt);advanceClouds(dt);advanceWildlife(dt);updateView(dt);updateEnemyPlates();innCutaway(performance.now()/1000);squareAtmosphere();renderer.render(scene,camera);frame=requestAnimationFrame(tick);
+ advanceDistant(dt);advanceMarsh(dt);advanceClouds(dt);advanceWildlife(dt);advanceAmbience(dt);updateView(dt);updateEnemyPlates();innCutaway(performance.now()/1000);squareAtmosphere();renderer.render(scene,camera);frame=requestAnimationFrame(tick);
 }
 updateView(0);frame=requestAnimationFrame(tick);
 // Read-only diagnostics for live verification; no simulation depends on this view.
@@ -1445,3 +1445,16 @@ function advanceWildlife(dt){wildlifeTime+=dt;let antler=0;
 }
 advanceWildlife(0);
 export function wildlifeReport(){return {herd:herd.map(d=>({...d,ground:terrainHeight(d.x,d.z),roadDistance:pathDistance(d.x,d.z),townDistance:townDistance(d.x,d.z)})),birds:18,flocks:3,fleeRadius:18,calmSeconds:6,stats:{...wildlifeStats},renderables:3,instances:138,rayHits:new THREE.Raycaster(new THREE.Vector3(0,100,0),new THREE.Vector3(0,-1,0)).intersectObject(wildlifeRoot,true).length};}
+
+// Independent quiet buses share only the interaction-unlocked audio context.
+let ambience=null,ambientClock=0,chirpWait=4;
+function createAmbience(context){if(!context)return null;try{const buffer=context.createBuffer(1,context.sampleRate*3,context.sampleRate),a=buffer.getChannelData(0);let seed=8361;for(let i=0;i<a.length;i++){seed=(seed*1664525+1013904223)>>>0;a[i]=seed/2147483648-1;}
+ const buses={};for(const [key,type,freq] of [['wind','lowpass',430],['river','bandpass',1050],['coast','lowpass',270]]){const source=context.createBufferSource(),filter=context.createBiquadFilter(),gain=context.createGain();source.buffer=buffer;source.loop=true;filter.type=type;filter.frequency.value=freq;filter.Q.value=.5;gain.gain.value=0;source.connect(filter);filter.connect(gain);gain.connect(context.destination);source.start();buses[key]={source,filter,gain};}const birds=context.createGain();birds.gain.value=0;birds.connect(context.destination);return {context,buses,birds,chirps:0,targets:{}};
+ }catch{return null;}}
+function unlockAmbience(){if(omenUnlocked&&omenAudio&&!ambience)ambience=createAmbience(omenAudio);}
+window.addEventListener('pointerdown',unlockAmbience);window.addEventListener('keydown',unlockAmbience);
+function ambientTargets(x,z,inside){return {wind:inside?.0012:.009,river:inside?0:.018*(1-smooth((riverDistance(x,z)-22)/80)),coast:inside?0:.022*smooth((x-460)/130),birds:inside?0:.014*smooth((z-65)/100)*(1-smooth((x-420)/130))*(1-smooth((z-570)/130))};}
+function advanceAmbience(dt){ambientClock+=dt;unlockAmbience();if(!ambience)return;try{const a=ambience,c=a.context,t=c.currentTime,w=ambientTargets(actor.position.x,actor.position.z,inInn);a.targets=w;for(const k of ['wind','river','coast']){a.buses[k].gain.gain.setTargetAtTime(w[k]*(.94+.06*Math.sin(ambientClock*.31)),t,1.5);}a.birds.gain.setTargetAtTime(w.birds,t,1.5);chirpWait-=dt;
+ if(chirpWait<=0){chirpWait=5+4*(.5+.5*Math.sin(ambientClock*1.71));if(w.birds>.002&&c.state==='running'){for(let i=0;i<2;i++){const o=c.createOscillator(),g=c.createGain(),start=t+i*.19,f=1800+700*(.5+.5*Math.sin(ambientClock*2.13+i));o.type='sine';o.frequency.setValueAtTime(f,start);o.frequency.exponentialRampToValueAtTime(f*1.4,start+.09);g.gain.setValueAtTime(0,start);g.gain.linearRampToValueAtTime(.22,start+.025);g.gain.exponentialRampToValueAtTime(.001,start+.16);o.connect(g);g.connect(a.birds);o.start(start);o.stop(start+.18);o.onended=()=>{o.disconnect();g.disconnect();};}a.chirps++;}}
+ }catch{}}
+export function ambientReport(){return {unlocked:omenUnlocked,state:ambience?.context.state||'unavailable',buses:ambience?Object.fromEntries(Object.entries(ambience.buses).map(([k,b])=>[k,{loop:b.source.loop,gain:b.gain.gain.value,filter:b.filter.type}])):{},targets:ambience?.targets,chirps:ambience?.chirps||0,noAudioFallback:createAmbience(null)===null,zoneSamples:[['forest',0,330],['river',163,-140],['coast',550,28]].map(([zone,x,z])=>({zone,x,z,...ambientTargets(x,z,false)})),interior:ambientTargets(0,0,true)};}
