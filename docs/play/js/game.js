@@ -1035,7 +1035,7 @@ function tick(now){
  simulate(movementIntent(),keys.has('ShiftLeft')||keys.has('ShiftRight'),dt);
  for(const enemy of enemies)updateGoblin(dt,enemy);
  updateProjectiles(dt);
- if(!resting)advanceWorldTime(clockDelta);restPrompt.hidden=!canRest();advanceMeteors(dt);advanceDistant(dt);advanceMarsh(dt);advanceClouds(dt);advanceWildlife(dt);advanceAmbience(dt);advanceFarm(dt);advanceRoutines(dt);advanceCompany(dt);advanceEconomy(dt);advanceLoot(dt);advanceRumors(dt);advanceHammer(dt);advanceTownSounds(dt);updateView(dt);updateEnemyPlates();innCutaway(performance.now()/1000);squareAtmosphere();renderer.render(scene,camera);frame=requestAnimationFrame(tick);
+ if(!resting)advanceWorldTime(clockDelta);restPrompt.hidden=!canRest();advanceMeteors(dt);advanceDistant(dt);advanceMarsh(dt);advanceClouds(dt);advanceWildlife(dt);advanceAmbience(dt);advanceFarm(dt);advanceKeeper(dt);advanceRoutines(dt);advanceCompany(dt);advanceEconomy(dt);advanceLoot(dt);advanceRumors(dt);advanceHammer(dt);advanceTownSounds(dt);updateView(dt);updateEnemyPlates();innCutaway(performance.now()/1000);squareAtmosphere();renderer.render(scene,camera);frame=requestAnimationFrame(tick);
 }
 updateView(0);frame=requestAnimationFrame(tick);
 // Read-only diagnostics for live verification; no simulation depends on this view.
@@ -1898,3 +1898,14 @@ function advanceRoutines(dt){const h=worldSeconds/50;
  const target=h>=5.8&&h<6?[57,4]:h>=6&&h<17.8?[57,8]:h>=17.8&&h<18?[57,4]:[57,1];
  routineMove(shopKeeper,target,dt,.5);
 }
+
+// A shore-side keeper; the decorative pier remains non-walkable.
+const keeperBatch=lifeBatch(8),shoreKeeper={x:533,z:12,yaw:0,leg:0,phase:'day'};
+const keeperRoutes={dawn:[[533,12],[533,0],[533,-10]],day:[[533,-10],[543,-6],[546,12],[546,25],[543,12],[533,12]],dusk:[[533,12],[533,0],[533,-10]],night:[[533,-10],[543,-6],[546,12],[546,25]],late:[[546,25],[543,12],[530,12]]};
+function advanceKeeper(dt){const h=worldSeconds/50,phase=h<5?'late':h<7?'dawn':h<17?'day':h<19?'dusk':h<23?'night':'late';
+ if(shoreKeeper.phase!==phase){shoreKeeper.phase=phase;shoreKeeper.leg=0;}const route=keeperRoutes[phase],target=route[shoreKeeper.leg];
+ if(lifeStep(shoreKeeper,...target,.48,dt)<.1){if(shoreKeeper.leg<route.length-1)shoreKeeper.leg++;else if(phase==='day'&&Math.floor(worldSeconds/35)%2===0)shoreKeeper.leg=0;}
+ const a=shoreKeeper;let n=0;n=lifeBox(keeperBatch,n,a,0,1,0,.5,.75,.32,0x66685a);n=lifeBox(keeperBatch,n,a,0,1.58,0,.3,.34,.3,0xb29876);n=lifeBox(keeperBatch,n,a,0,1.8,0,.39,.12,.4,0x514e43);
+ for(const s of [-1,1]){n=lifeBox(keeperBatch,n,a,s*.32,1.02,0,.13,.65,.14,0x66685a);n=lifeBox(keeperBatch,n,a,s*.14,.34,0,.16,.65,.19,0x514e43);}keeperBatch.count=n;keeperBatch.instanceMatrix.needsUpdate=true;keeperBatch.instanceColor.needsUpdate=true;
+}
+advanceKeeper(0);
