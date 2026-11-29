@@ -116,8 +116,7 @@ for(let i=0;i<vertices.count;i++){
  const slope=Math.hypot(rawHeight(x+3,z)-rawHeight(x-3,z),rawHeight(x,z+3)-rawHeight(x,z-3))/6;
  let color=h>165?0xd9e0d4:slope>1||h>75?0x747d79:h<.2?0xb6aa7e:z>170?0x375b4c:0x78855a;
  if(h>.2&&h<30&&Math.abs(x-80)<210&&Math.abs(z)<160)color=(Math.floor(x/34)+Math.floor(z/45))%3===0?0xb39a59:0x8c935e;
- if(pathDistance(x,z)<4&&h>-.2)color=0xa28c68;
- paint.setHex(color).multiplyScalar(.96+.04*Math.sin(x*.08)*Math.sin(z*.07));paint.toArray(colors,i*3);
+ paint.setHex(color).offsetHSL(.009*Math.sin(x*.41+z*.19),.018*Math.sin(z*.33-x*.27),0).multiplyScalar(.94+.045*Math.sin(x*.08)*Math.sin(z*.07)+.035*Math.sin(x*.47+z*.39));paint.toArray(colors,i*3);
 }
 terrainGeo.setAttribute('color',new THREE.BufferAttribute(colors,3));terrainGeo.computeVertexNormals();
 outdoor.add(new THREE.Mesh(terrainGeo,new THREE.MeshStandardMaterial({vertexColors:true,roughness:1})));
@@ -151,7 +150,7 @@ const doorVeil=document.createElement('div');doorVeil.style.cssText='position:fi
 function doorFade(){worldEvents.push({type:'door',position:actor.position.toArray()});doorVeil.style.opacity='1';setTimeout(()=>doorVeil.style.opacity='0',170);}
 function outdoorMove(direction,speed,dt){
  const p=actor.position;
- const valid=(x,z)=>Math.abs(x)<890&&Math.abs(z)<890&&terrainHeight(x,z)>-.65&&!squareSolids.some(s=>Math.abs(x-80-s.x)<s.w/2+.25&&Math.abs(z-s.z)<s.d/2+.25);
+ const valid=(x,z)=>Math.abs(x)<890&&Math.abs(z)<890&&terrainHeight(x,z)>-.65&&!detailBlocked(x,z)&&!squareSolids.some(s=>Math.abs(x-80-s.x)<s.w/2+.25&&Math.abs(z-s.z)<s.d/2+.25);
  const x=p.x+direction.x*speed*dt;if(valid(x,p.z))p.x=x;
  const z=p.z+direction.z*speed*dt;if(valid(p.x,z))p.z=z;
  if(!jumpAirborne)p.y=terrainHeight(p.x,p.z);
@@ -935,6 +934,129 @@ function tick(now){
 }
 updateView(0);frame=requestAnimationFrame(tick);
 // Read-only diagnostics for live verification; no simulation depends on this view.
+
+// Terrain realism: deterministic decoration stream, independent of gameplay/tree RNG.
+let detailSeed=240611;const detailRandom=()=>((detailSeed=(1664525*detailSeed+1013904223)>>>0)/4294967296);
+const roadSpecs=[{id:'south-stone',a:[80,19],b:[80,119],surface:'stone-road',tile:3.8},
+ {id:'south-dirt',a:[80,119],b:[80,320],surface:'dirt-road',tile:3.8},
+ {id:'east-dirt',a:[96,20],b:[552,20],surface:'dirt-road',tile:3.8},
+ {id:'west-dirt',a:[-460,20],b:[64,20],surface:'dirt-road',tile:3.8}];
+const roadMeshes=[],detailMeshes=[],detailProps=[],fenceRuns=[],detailBuckets=new Map();
+const roadClearance=(x,z)=>Math.min(...roadSpecs.map(r=>segmentDistance(x,z,r.a,r.b)));
+// Plateau blend ends at |Z|59, |X-80|64.9; reserve another ten metres on every side.
+const townReserve=(x,z,r=0)=>Math.abs(x-80)<74.9+r&&Math.abs(z)<69+r;
+const detailKey=(x,z)=>Math.floor(x/12)+','+Math.floor(z/12);
+function detailCollider(c){
+ const r=c.r||.4,minX=Math.min(c.x,c.bx??c.x)-r,maxX=Math.max(c.x,c.bx??c.x)+r;
+ const minZ=Math.min(c.z,c.bz??c.z)-r,maxZ=Math.max(c.z,c.bz??c.z)+r;
+ for(let x=Math.floor(minX/12);x<=Math.floor(maxX/12);x++)for(let z=Math.floor(minZ/12);z<=Math.floor(maxZ/12);z++){
+  const k=x+','+z;if(!detailBuckets.has(k))detailBuckets.set(k,[]);detailBuckets.get(k).push(c);
+ }
+}
+function detailBlocked(x,z){return (detailBuckets.get(detailKey(x,z))||[]).some(c=>c.bx===undefined?Math.hypot(x-c.x,z-c.z)<c.r+.28:segmentDistance(x,z,[c.x,c.z],[c.bx,c.bz])<c.r+.28);}
+function clipRoad(poly,axis,bound,sign){
+ const out=[];for(let i=0;i<poly.length;i++){const a=poly[i],b=poly[(i+1)%poly.length],da=(a[axis]-bound)*sign,db=(b[axis]-bound)*sign;
+  if(da>=-1e-9)out.push(a);if((da<0)!==(db<0)){const t=da/(da-db);out.push([a[0]+(b[0]-a[0])*t,a[1]+(b[1]-a[1])*t]);}}
+ return out;
+}
+// Clip ribbons to the original terrain triangles: exact slope breaks, not bridges over valleys.
+for(const r of roadSpecs){
+ const vertical=r.a[0]===r.b[0],loX=Math.min(r.a[0],r.b[0])-(vertical?1.9:0),hiX=Math.max(r.a[0],r.b[0])+(vertical?1.9:0);
+ const loZ=Math.min(r.a[1],r.b[1])-(vertical?0:1.9),hiZ=Math.max(r.a[1],r.b[1])+(vertical?0:1.9),pos=[],uv=[];
+ for(let j=Math.max(0,Math.floor((loZ+900)/CELL));j<=Math.min(GRID-1,Math.floor((hiZ+900)/CELL));j++)for(let i=Math.max(0,Math.floor((loX+900)/CELL));i<=Math.min(GRID-1,Math.floor((hiX+900)/CELL));i++){
+  const x=i*CELL-900,z=j*CELL-900;
+  for(let poly of [[[x,z],[x,z+CELL],[x+CELL,z]],[[x+CELL,z+CELL],[x+CELL,z],[x,z+CELL]]]){
+   for(const [axis,bound,sign] of [[0,loX,1],[0,hiX,-1],[1,loZ,1],[1,hiZ,-1]]){if(poly.length)poly=clipRoad(poly,axis,bound,sign);}
+   for(let k=1;k<poly.length-1;k++)for(const p of [poly[0],poly[k],poly[k+1]]){
+    pos.push(p[0],terrainHeight(p[0],p[1])+.025,p[1]);uv.push((vertical?p[0]-78.1:p[1]-18.1)/r.tile,(vertical?p[1]:p[0])/r.tile);
+   }
+  }
+ }
+ const geometry=new THREE.BufferGeometry();geometry.setAttribute('position',new THREE.Float32BufferAttribute(pos,3));geometry.setAttribute('uv',new THREE.Float32BufferAttribute(uv,2));geometry.computeVertexNormals();
+ const material=new THREE.MeshStandardMaterial({color:r.surface==='stone-road'?0x8a8775:0xa28c68,roughness:1});
+ const texture=surfaceLoader.load('assets/textures/painted/'+r.surface+'.jpg',()=>{material.map=texture;material.color.setHex(0xffffff);material.needsUpdate=true;log('ASSET','Texture ready: '+r.surface);},undefined,()=>log('ASSET','Road texture unavailable; keeping procedural surface: '+r.surface));
+ texture.colorSpace=THREE.SRGBColorSpace;texture.wrapS=texture.wrapT=THREE.RepeatWrapping;texture.anisotropy=Math.min(8,renderer.capabilities.getMaxAnisotropy());
+ const mesh=new THREE.Mesh(geometry,material);mesh.userData.road=r;outdoor.add(mesh);roadMeshes.push(mesh);
+}
+// A deliberately straight, flush construction joint at Z119: old flagstones give way to wheel ruts.
+const detailParts=new Map(),detailObject=new THREE.Object3D();
+function part(kind,geometry,color,x,y,z,sx=1,sy=1,sz=1,rx=0,ry=0,rz=0){
+ if(!detailParts.has(kind))detailParts.set(kind,{geometry,color,matrices:[]});else geometry.dispose();
+ detailObject.position.set(x,y,z);detailObject.rotation.set(rx,ry,rz);detailObject.scale.set(sx,sy,sz);detailObject.updateMatrix();detailParts.get(kind).matrices.push(detailObject.matrix.clone());
+}
+const boxPart=(kind,color,x,y,z,w,h,d,ry=0,rz=0)=>part(kind,new THREE.BoxGeometry(1,1,1),color,x,y,z,w,h,d,0,ry,rz);
+function fence(a,b){
+ fenceRuns.push({a,b});detailCollider({x:a[0],z:a[1],bx:b[0],bz:b[1],r:.16});
+ const length=Math.hypot(b[0]-a[0],b[1]-a[1]),n=Math.ceil(length/3.5),yaw=-Math.atan2(b[1]-a[1],b[0]-a[0]);
+ for(let i=0;i<=n;i++){
+  const t=i/n,x=a[0]+(b[0]-a[0])*t,z=a[1]+(b[1]-a[1])*t,y=terrainHeight(x,z);
+  boxPart('fence-wood',0x79654a,x,y+.65,z,.17,1.3,.19,yaw,(detailRandom()-.5)*.09);
+  if(i===n)continue;const u=(i+1)/n,bx=a[0]+(b[0]-a[0])*u,bz=a[1]+(b[1]-a[1])*u,by=terrainHeight(bx,bz),mx=(x+bx)/2,mz=(z+bz)/2;
+  for(let rail=0;rail<2;rail++){if(rail===1&&i%11===7)continue;
+   boxPart('fence-wood',0x79654a,mx,(y+by)/2+.45+rail*.48,mz,length/n+.1,.13,.1,yaw,Math.atan2(by-y,length/n)+(i%13===8?.09:0));}
+ }
+}
+for(const [x1,x2] of [[-90,-25],[-25,45],[115,180],[180,245]]){
+ fence([x1,75],[x2,75]);fence([x1,145],[x2,145]);fence([x1,75],[x1,145]);
+ if(x2===45||x2===245){fence([x2,75],[x2,104]);fence([x2,112],[x2,145]);}
+}
+fence([40,160],[75,160]);fence([85,160],[125,160]);fence([74,180],[74,210]);fence([86,230],[86,260]);
+const inventory={};
+function addProp(type,x,z,size=1){
+ const radius=({barrel:.65,crate:.8,cart:2.3,hay:.9,log:2.1,stump:.65,boulder:1.5,bush:1,driftwood:1,marshRock:.85})[type]*size;
+ if(townReserve(x,z,radius)||roadClearance(x,z)<2+radius||riverDistance(x,z)<27||detailBlocked(x,z))return false;
+ const y=terrainHeight(x,z);if(y<.05||y>90)return false;
+ if(detailProps.some(p=>Math.hypot(x-p.x,z-p.z)<radius+p.radius+.4))return false;
+ const yaw=detailRandom()*Math.PI*2,solid=!['bush','driftwood'].includes(type);detailProps.push({type,x,z,y,radius,solid});inventory[type]=(inventory[type]||0)+1;
+ if(solid)detailCollider({x,z,r:radius});
+ const box=(kind,color,dx,dy,dz,w,h,d)=>boxPart(kind,color,x+Math.cos(yaw)*dx+Math.sin(yaw)*dz,y+dy*size,z-Math.sin(yaw)*dx+Math.cos(yaw)*dz,w*size,h*size,d*size,yaw);
+ const cylinder=(kind,color,dx,dy,dz,r,h,rx=0,rz=0)=>part(kind,new THREE.CylinderGeometry(1,1,1,8),color,x+dx*size,y+dy*size,z+dz*size,r*size,h*size,r*size,rx,yaw,rz);
+ if(type==='barrel'){cylinder('barrel-staves',0x896646,0,.6,0,.48,1.2);for(const dy of [.18,.92])cylinder('barrel-hoops',0x49473c,0,dy,0,.5,.085);}
+ if(type==='crate'){box('crate-planks',0x96764d,0,.48,0,.95,.96,.95);for(const dy of [.09,.85])box('crate-bands',0x66543b,0,dy,0,1.01,.1,1.01);}
+ if(type==='hay'){box('hay',0xb6a05a,0,.4,0,1.35,.8,1.05);for(const dx of [-.42,.42])box('hay-bindings',0x776748,dx,.41,0,.055,.84,1.09);}
+ if(type==='cart'){box('cart-wood',0x806247,0,.75,0,1.4,.18,1.9);for(const dx of [-.7,.7]){box('cart-wood',0x806247,dx,1.05,0,.1,.55,1.9);box('cart-wood',0x806247,dx,.6,1.4,.09,.09,2);}
+  box('cart-wood',0x806247,0,1.05,-.9,1.4,.5,.1);for(const dx of [-.85,.85])part('cart-wheels',new THREE.TorusGeometry(.48,.075,4,12),0x4b4434,x+Math.cos(yaw)*dx,y+.5*size,z-Math.sin(yaw)*dx,size,size,size,0,yaw+Math.PI/2,0);
+ }
+ if(type==='log'||type==='driftwood'){part(type,new THREE.CylinderGeometry(.32,.4,3.4,7),type==='log'?0x65523e:0x99866a,x,y+.35*size,z,size,size,size,Math.PI/2,yaw,0);}
+ if(type==='stump'){cylinder('stump-bark',0x67533b,0,.3,0,.52,.6);cylinder('stump-cut',0xb59869,0,.61,0,.45,.03);}
+ if(type==='boulder'||type==='marshRock'||type==='bush')part(type,new THREE.IcosahedronGeometry(1,0),type==='bush'?0x59734b:type==='marshRock'?0x74786b:0x8a8877,x,y+radius*.5,z,radius,radius*.8,radius*.8,detailRandom(),yaw,detailRandom());
+ return true;
+}
+// Clusters, not a uniform debris carpet. Rejection includes full footprint clearance.
+for(const [cx,cz,types,count,spread] of [[-50,110,['barrel','crate','hay','cart'],22,70],[185,110,['barrel','crate','hay','cart'],22,65],[-15,-95,['barrel','crate','stump'],10,25],[177,-95,['barrel','crate','hay'],10,25],[80,230,['log','stump','boulder','bush'],38,125],[-320,40,['boulder','bush','log'],24,140],[548,280,['driftwood','boulder'],28,32],[430,510,['marshRock','bush'],35,110]]){
+ for(let i=0;i<count;i++){const type=types[i%types.length];if(type==='cart'&&(inventory.cart||0)>=2)continue;
+  for(let tries=0;tries<40;tries++)if(addProp(type,cx+(detailRandom()-.5)*spread,cz+(detailRandom()-.5)*spread,.8+detailRandom()*.4))break;
+ }
+}
+// One small blade cluster per instance; no billboards, shadows, textures or transparency.
+const bladePos=[];for(let i=0;i<3;i++){const a=i*Math.PI/3,dx=Math.cos(a)*.24,dz=Math.sin(a)*.24;bladePos.push(-dx,0,-dz,dx,0,dz,.06,.55,0);}
+const bladeGeo=new THREE.BufferGeometry();bladeGeo.setAttribute('position',new THREE.Float32BufferAttribute(bladePos,3));bladeGeo.computeVertexNormals();
+let grassCount=0;
+for(let tries=0;tries<24000&&grassCount<2400;tries++){
+ const x=detailRandom()*1470-900,z=detailRandom()*1560-700,h=terrainHeight(x,z);
+ const slope=Math.hypot(terrainHeight(x+1,z)-terrainHeight(x-1,z),terrainHeight(x,z+1)-terrainHeight(x,z-1))/2;
+ const field=h<30&&Math.abs(x-80)<210&&Math.abs(z)<160&&(Math.floor(x/34)+Math.floor(z/45))%3===0;
+ if(h<1||h>75||slope>.65||x>520||riverDistance(x,z)<30||roadClearance(x,z)<3||townReserve(x,z)||field||detailBlocked(x,z)||Math.hypot(x-80,z-320)<26)continue;
+ part('grass',bladeGeo.clone(),0x76824e,x,h,z,.7+detailRandom()*.7,.65+detailRandom()*.65,.7+detailRandom()*.7,0,detailRandom()*Math.PI,0);grassCount++;
+}
+bladeGeo.dispose();
+for(const [type,p] of detailParts){const material=new THREE.MeshStandardMaterial({color:p.color,roughness:1,side:type==='grass'?THREE.DoubleSide:THREE.FrontSide});
+ const mesh=new THREE.InstancedMesh(p.geometry,material,p.matrices.length);p.matrices.forEach((m,i)=>mesh.setMatrixAt(i,m));mesh.userData.detailType=type;mesh.computeBoundingSphere();outdoor.add(mesh);detailMeshes.push(mesh);}
+export function terrainDetailReport(){
+ let maxRoadError=0;for(const m of roadMeshes){const p=m.geometry.attributes.position;for(let i=0;i<p.count;i++)maxRoadError=Math.max(maxRoadError,Math.abs(p.getY(i)-terrainHeight(p.getX(i),p.getZ(i))-.025));}
+ const violations=detailProps.filter(p=>townReserve(p.x,p.z,p.radius)||roadClearance(p.x,p.z)<2+p.radius);
+ return {roads:roadMeshes.map(m=>({...m.userData.road,length:Math.hypot(m.userData.road.b[0]-m.userData.road.a[0],m.userData.road.b[1]-m.userData.road.a[1]),width:3.8,triangles:m.geometry.attributes.position.count/3,texture:m.material.map?.image?.src||null,widthPx:m.material.map?.image?.width||0,heightPx:m.material.map?.image?.height||0,anisotropy:m.material.map?.anisotropy,colorSpace:m.material.map?.colorSpace})),maxRoadError,roadLift:.025,transition:{x:80,z:119,seam:'flush butt joint'},fenceRuns,inventory,collision:{solid:detailProps.filter(p=>p.solid).length,soft:detailProps.filter(p=>!p.solid).length,method:'12m spatial hash; capsule fence segments and conservative prop circles'},violations,closestRoadFootprint:Math.min(...detailProps.map(p=>roadClearance(p.x,p.z)-p.radius)),grassCount,instances:detailMeshes.map(m=>({type:m.userData.detailType,count:m.count})),terrainTriangles:GRID*GRID*2,drawCalls:renderer.info.render.calls,triangles:renderer.info.render.triangles,shadows:renderer.shadowMap.enabled};
+}
+export function terrainDetailSmoke(){
+ const records=[],samples=[];inInn=true;inSquare=false;actor.position.set(40,0,7.3);worldEvents.length=0;
+ const walk=(dx,dz,n)=>{const d=new THREE.Vector3(dx,0,dz);for(let i=0;i<n;i++){simulate(d,true,.05);samples.push(Math.abs(actor.position.y-terrainHeight(actor.position.x,actor.position.z)));}};
+ const record=stage=>{squareAtmosphere();updateView(1);renderer.render(scene,camera);records.push({stage,position:actor.position.toArray(),drawCalls:renderer.info.render.calls,triangles:renderer.info.render.triangles,aggro:enemies.filter(e=>e.aggro).length,location:inInn?'inn':'outdoors'});};
+ walk(0,1,2);record('door exit');walk(0,1,240);record('flagstone');walk(0,1,180);record('dirt');walk(0,1,660);record('forest opening');for(const e of enemies)updateGoblin(0,e);record('proximity aggro');walk(0,-1,1000);record('return');
+ actor.position.set(60,terrainHeight(60,159.5),159.5);walk(0,1,10);const blocked=actor.position.z<159.6;record('fence blocked');
+ actor.position.set(80,terrainHeight(80,159.5),159.5);walk(0,1,10);const gap=actor.position.z>162;record('crossing gap');
+ const report={...terrainDetailReport(),records,maxGroundError:Math.max(...samples),doorEvents:worldEvents.filter(e=>e.type==='door').length,fenceBlocked:blocked,crossingPass:gap};console.info('TERRAIN_DETAIL_SMOKE',JSON.stringify(report));return report;
+}
+
 export function snapshot(){return {location:inInn?'inn':'outdoors',world:{size:WORLD_SIZE,resolution:GRID,trees:treeSites.length,terrainTriangles:GRID*GRID*2,triangles:renderer.info.render.triangles,events:[...worldEvents],ground:terrainHeight(actor.position.x,actor.position.z),waterBlocks:true},square:{buildings:5,solids:squareSolids.length,models:3},innAssets:innAssets.length,character:{...character},hp:{player:Math.max(0,playerHP),max:stats.hp},goblin:goblin?{hp:Math.max(0,goblin.hp),max:goblinData.hp,alive:goblin.alive,aggro:goblin.aggro,state:goblin.state,animation:goblin.animName}:null,enemies:enemies.map(e=>({name:e.data.name,hp:Math.max(0,e.hp),max:e.data.hp,alive:e.alive,position:e.group.position.toArray(),state:e.state,rootSeconds:e.rootSeconds})),combatUses:[...spentCombat],campUses:[...spentCamp],projectiles:projectiles.length,position:actor.position.toArray(),rotation:actor.rotation.y,camera:{yaw:view.yaw,pitch:view.pitch,distance:view.distance,targetDistance:view.targetDistance},modelLoaded:!!model,modelVisible:model?.visible,animation:animationName,clips:Object.keys(actions),drawCalls:renderer.info.render.calls,pixelRatio:renderer.getPixelRatio(),theme:settings.theme};}
 window.addEventListener('pagehide',()=>{
  cancelAnimationFrame(frame);clearTimeout(introTimer);mixer?.stopAllAction();for(const enemy of enemies)enemy.mixer.stopAllAction();
