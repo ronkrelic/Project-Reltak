@@ -14,6 +14,18 @@ const log=(tag,...args)=>{HUD.message(args.join(' '),tag);coreLog(tag,...args);}
 log('SESSION','RELTAK session log active. Press L in game to save it.');
 
 // Simulation owns world-space movement. Only the input adapter knows view yaw.
+const TOWN_SAFE_RADIUS=40, RESPAWN_SECONDS=30, JUMP_GRAVITY=12, JUMP_SPEED=Math.sqrt(24);
+const NEAR_SPAWNS=[{x:65,z:70},{x:105,z:100},{x:48,z:132},{x:114,z:142},{x:150,z:40},{x:-5,z:42}];
+const townDistance=(x,z)=>Math.hypot(x-80,z);
+let jumpVelocity=0,jumpAirborne=false;
+function startJump(){if(!model||inInn||playerDead||jumpAirborne)return; jumpVelocity=JUMP_SPEED;jumpAirborne=true;}
+function updateJump(dt){
+ if(inInn){jumpVelocity=0;jumpAirborne=false;return;}
+ const floor=terrainHeight(actor.position.x,actor.position.z);
+ if(jumpAirborne){actor.position.y+=jumpVelocity*dt-.5*JUMP_GRAVITY*dt*dt;jumpVelocity-=JUMP_GRAVITY*dt;
+  if(actor.position.y<=floor){actor.position.y=floor;jumpVelocity=0;jumpAirborne=false;}
+ }else actor.position.y=floor;
+}
 const WALK_SPEED=3, RUN_SPEED=6, TURN_RESPONSE=12, WORLD_EDGE=890;
 const CHARACTER_HEIGHT=2, MAX_FRAME_DELTA=0.05, ANIMATION_FADE=0.18;
 // Player-owned view: no camera code writes to the simulation.
@@ -142,10 +154,11 @@ function outdoorMove(direction,speed,dt){
  const valid=(x,z)=>Math.abs(x)<890&&Math.abs(z)<890&&terrainHeight(x,z)>-.65&&!squareSolids.some(s=>Math.abs(x-80-s.x)<s.w/2+.25&&Math.abs(z-s.z)<s.d/2+.25);
  const x=p.x+direction.x*speed*dt;if(valid(x,p.z))p.x=x;
  const z=p.z+direction.z*speed*dt;if(valid(p.x,z))p.z=z;
- p.y=terrainHeight(p.x,p.z);
+ if(!jumpAirborne)p.y=terrainHeight(p.x,p.z);
  if(p.z<-11.8&&p.z>-13&&Math.abs(p.x-80)<1.25){doorFade();inInn=true;inSquare=false;p.set(40,0,6.8);view.anchor.copy(p).y+=CAMERA_HEAD_HEIGHT;log('SESSION','Inside the inn.');}
 }
-function settleEnemy(enemy){const p=enemy.group.position;p.y=terrainHeight(p.x,p.z);}
+function resetEnemyHome(enemy){enemy.aggro=false;enemy.state='idle';enemy.attackT=0;enemy.attackHit=false;enemy.group.position.set(enemy.home.x,terrainHeight(enemy.home.x,enemy.home.z),enemy.home.z);playGoblin('idle',enemy);}
+function settleEnemy(enemy){const p=enemy.group.position;if(townDistance(p.x,p.z)<TOWN_SAFE_RADIUS||terrainHeight(p.x,p.z)<=-.65)resetEnemyHome(enemy);p.y=terrainHeight(p.x,p.z);}
 
 const moon=new THREE.Mesh(new THREE.SphereGeometry(3,16,12),new THREE.MeshBasicMaterial({color:0xe4edff,fog:false}));
 moon.position.set(-30,45,-65);scene.add(moon);
@@ -467,7 +480,7 @@ function spawnGoblin(gltf,data=goblinData,spawn=GOBLIN_SPAWN){
  const goblin={data,materials:[],rootSeconds:0,group,mixer:goblinMixer,actions:acts,activeAction:null,animName:'none',home:{x:spawn.x,z:spawn.z},hp:goblinData.hp,alive:true,aggro:false,state:'idle',attackT:0,attackHit:false,attackCooldown:0,stagger:0,deadClock:null};
  group.traverse(o=>{if(o.isMesh){o.material=Array.isArray(o.material)?o.material.map(m=>m.clone()):o.material.clone();for(const m of (Array.isArray(o.material)?o.material:[o.material])){if(data.tint){m.color.setHex(data.tint);m.map=null;}goblin.materials.push(m);}}});
  enemies.push(goblin);playGoblin('idle',goblin);updateBars();
- log('SESSION',data.ranged?'An ash slinger watches the clearing from the east.':'A goblin waits at the far edge of the clearing.');
+ log('SESSION','A '+data.label+' waits beyond the square.');
  return goblin;
 }
 function playGoblin(name,goblin){
@@ -559,7 +572,7 @@ function updateProjectiles(dt){
   const p=projectiles[i],goblin=p.enemy,goblinData=goblin?.data;
   if(p.hostile){
    p.life-=dt;
-   if(playerDead||inInn||inSquare||p.life<=0){scene.remove(p.mesh);p.mesh.geometry.dispose();p.mesh.material.dispose();projectiles.splice(i,1);continue;}
+   if(playerDead||inInn||inSquare||townDistance(actor.position.x,actor.position.z)<TOWN_SAFE_RADIUS||p.life<=0){scene.remove(p.mesh);p.mesh.geometry.dispose();p.mesh.material.dispose();projectiles.splice(i,1);continue;}
    const target=p.homing?actor.position.clone().add(new THREE.Vector3(0,1,0)):p.target;
    if(p.mesh.position.distanceTo(target)<=Math.max(PROJECTILE_CONNECT_RADIUS,p.speed*dt)){
     if(p.result.hit)damagePlayer(p.result.damage,p.result.crit);
@@ -602,6 +615,7 @@ function killGoblin(goblin){
  log('COMBAT','The '+goblin.data.label+' falls.');updateBars();
 }
 function goblinStrike(goblin){
+ if(inInn||townDistance(actor.position.x,actor.position.z)<TOWN_SAFE_RADIUS)return;
  const goblinData=goblin.data;
  if(goblinData.ranged){throwStone(goblin);return;}
  if(playerDead)return;
@@ -632,17 +646,22 @@ function playerDeath(){
 function updateGoblin(dt,goblin){
  const goblinData=goblin.data;
  goblin.rootSeconds=Math.max(0,goblin.rootSeconds-dt);
- if(!goblin||inInn||inSquare)return;
+ if(!goblin)return;
  goblin.mixer.update(dt);
  if(!goblin.alive){
-  if(goblin.deadClock!==null){
-   goblin.deadClock+=dt;
-   const fade=Math.max(0,1-goblin.deadClock/GOBLIN_FADE_SECONDS);
-   for(const material of goblin.materials)material.opacity=fade;
-   if(goblin.deadClock>=GOBLIN_FADE_SECONDS){scene.remove(goblin.group);goblin.deadClock=null;log('COMBAT','The '+goblin.data.label+' fades into the night.');}
+  goblin.deadClock=(goblin.deadClock??0)+dt;
+  const fade=Math.max(0,1-goblin.deadClock/GOBLIN_FADE_SECONDS);
+  for(const material of goblin.materials)material.opacity=fade;
+  goblin.group.visible=!inInn&&fade>0;
+  if(goblin.deadClock>=RESPAWN_SECONDS){
+   goblin.hp=goblinData.hp;goblin.alive=true;goblin.deadClock=null;goblin.stagger=0;goblin.rootSeconds=0;goblin.attackCooldown=0;
+   for(const material of goblin.materials)material.opacity=1;
+   goblin.activeAction?.stop();goblin.activeAction=null;resetEnemyHome(goblin);goblin.group.visible=!inInn;updateBars();
+   log('COMBAT','A '+goblin.data.label+' returns.');
   }
   return;
  }
+ if(inInn||inSquare||townDistance(actor.position.x,actor.position.z)<TOWN_SAFE_RADIUS){resetEnemyHome(goblin);return;}
  if(goblin.stagger>0){goblin.stagger-=dt;return;}
  if(goblin.attackCooldown>0)goblin.attackCooldown-=dt;
  if(playerDead){goblin.state='idle';playGoblin('idle',goblin);return;}
@@ -718,6 +737,7 @@ export const ready=(async()=>{
  await Promise.all([equipWeapon(),loadArrowTemplate(),innReady,squareReady]);
  goblin=spawnGoblin(goblinGltf);
  spawnGoblin(goblinGltf,CREATURES.AshSlinger,{x:91,z:327});
+ for(const spawn of NEAR_SPAWNS){if(terrainHeight(spawn.x,spawn.z)>-.65&&pathDistance(spawn.x,spawn.z)>6)spawnGoblin(goblinGltf,goblinData,spawn);}
  introTimer=setTimeout(dismiss,INTRO_SECONDS*1000);
  log('SESSION','You wake upstairs. Through the bedroom door, turn left along the landing to the stairs. The front door below leads to the square; the southern road leads to the clearing.');
  return true;
@@ -764,6 +784,7 @@ document.addEventListener('mousemove',event=>{
 window.addEventListener('keydown',event=>{
  if(event.code==='Escape'){if(!document.pointerLockElement)location.href='index.html';return;}
  if(/^Digit[1-3]$/.test(event.code)){event.preventDefault();if(!event.repeat)useAbility(Number(event.code.slice(-1)));return;}
+ if(event.code==='Space'){event.preventDefault();if(!event.repeat)startJump();return;}
  if(event.code==='KeyF'){event.preventDefault();beginAttack();return;}
  if(event.code==='KeyL'){event.preventDefault();downloadLog();return;}
  if(['KeyW','KeyA','KeyS','KeyD','ShiftLeft','ShiftRight'].includes(event.code)){event.preventDefault();keys.add(event.code);dismiss();}
@@ -837,6 +858,7 @@ function simulate(direction,running,dt){
   actor.rotation.y+=angle*(1-Math.exp(-TURN_RESPONSE*dt));
   if(!animLocked)play(running?'Running':'Walking');
  }else if(!animLocked)play('Idle_A');
+ updateJump(dt);
  mixer?.update(dt);
 }
 const offset=new THREE.Vector3(),anchorTarget=new THREE.Vector3();
@@ -903,4 +925,27 @@ export function traversalSmoke(){
  const eastStart=actor.position.clone();walk(1,0,2100);record('coast blocked');
  const report={records,maxGroundError,maxOutdoorStep,walked,eastDistance:actor.position.x-eastStart.x,doorEvents:worldEvents.filter(e=>e.type==='door').length,outdoorTransitionEvents:worldEvents.filter(e=>e.type!=='door'),continuous:maxOutdoorStep<=RUN_SPEED*.05+1e-6};
  console.info('WORLD_SMOKE',JSON.stringify(report));return report;
+}
+
+// Explicit, accelerated smoke test; never runs during normal play. Reload afterwards.
+export function gameplaySmoke(){
+ if(!model||enemies.length<8)return {ready:false};
+ const rows=[],zero=new THREE.Vector3();
+ const place=(x,z)=>{inInn=false;inSquare=false;playerDead=false;jumpAirborne=false;jumpVelocity=0;actor.position.set(x,terrainHeight(x,z),z);};
+ const row=(stage,extra={})=>rows.push({stage,position:actor.position.toArray(),ground:terrainHeight(actor.position.x,actor.position.z),...extra});
+ place(80,40);startJump();let peak=0;const base=actor.position.y;
+ for(let i=0;i<24;i++){if(i<12)window.dispatchEvent(new KeyboardEvent('keydown',{code:'Space',repeat:false}));simulate(zero,false,.05);peak=Math.max(peak,actor.position.y-base);row('jump',{t:(i+1)*.05,airborne:jumpAirborne});}
+ const jump={peak,landError:actor.position.y-terrainHeight(actor.position.x,actor.position.z),airborne:jumpAirborne};
+ place(80,0);for(const e of enemies)resetEnemyHome(e);let first=null;
+ for(let i=0;i<550;i++){simulate(new THREE.Vector3(0,0,1),false,.05);for(const e of enemies)updateGoblin(0,e);if(enemies.some(e=>e.aggro)){first=townDistance(actor.position.x,actor.position.z);break;}}
+ row('first aggro',{distance:first});
+ let minEnemyRadius=Infinity,safeAggro=false;
+ for(let i=0;i<180;i++){actor.position.set(80,terrainHeight(80,39),39);for(const e of enemies){updateGoblin(.05,e);minEnemyRadius=Math.min(minEnemyRadius,townDistance(e.group.position.x,e.group.position.z));safeAggro ||= e.aggro;}}
+ row('sanctuary',{minEnemyRadius,safeAggro});
+ const respawns=[];
+ for(const e of [enemies[2],enemies[0]]){place(e.home.x+1,e.home.z);updateGoblin(0,e);const aggro=e.aggro;killGoblin(e);updateGoblin(RESPAWN_SECONDS-.01,e);const deadBefore=!e.alive;updateGoblin(.02,e);respawns.push({home:e.home,aggro,deadBefore,alive:e.alive,hp:e.hp,position:e.group.position.toArray()});}
+ let x=100;while(x<500&&terrainHeight(x,20)>-.65)x+=.1;place(x-.15,20);const waterStart=actor.position.x;startJump();for(let i=0;i<30;i++)simulate(new THREE.Vector3(1,0,0),true,.05);row('water jump',{startX:waterStart,blockedAt:x,dry:terrainHeight(actor.position.x,actor.position.z)>-.65});
+ const road=[];place(80,45);for(let i=0;i<30;i++){simulate(new THREE.Vector3(0,0,1),true,.05);road.push(actor.position.toArray());}
+ const spawns=enemies.map(e=>({...e.home,height:terrainHeight(e.home.x,e.home.z),distance:townDistance(e.home.x,e.home.z),roadDistance:pathDistance(e.home.x,e.home.z)}));
+ const report={ready:true,jump,firstAggroDistance:first,minEnemyRadius,safeAggro,respawns,spawns,road,rows,acceleratedRespawnSeconds:RESPAWN_SECONDS};console.info('GAMEPLAY_SMOKE',JSON.stringify(report));return report;
 }
