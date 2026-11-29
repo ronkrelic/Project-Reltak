@@ -1018,7 +1018,7 @@ function tick(now){
  simulate(movementIntent(),keys.has('ShiftLeft')||keys.has('ShiftRight'),dt);
  for(const enemy of enemies)updateGoblin(dt,enemy);
  updateProjectiles(dt);
- if(!resting)advanceWorldTime(clockDelta);restPrompt.hidden=!canRest();advanceDistant(dt);advanceMarsh(dt);advanceClouds(dt);advanceWildlife(dt);advanceAmbience(dt);advanceCompany(dt);advanceEconomy(dt);advanceLoot(dt);advanceRumors(dt);advanceHammer(dt);advanceTownSounds(dt);updateView(dt);updateEnemyPlates();innCutaway(performance.now()/1000);squareAtmosphere();renderer.render(scene,camera);frame=requestAnimationFrame(tick);
+ if(!resting)advanceWorldTime(clockDelta);restPrompt.hidden=!canRest();advanceMeteors(dt);advanceDistant(dt);advanceMarsh(dt);advanceClouds(dt);advanceWildlife(dt);advanceAmbience(dt);advanceCompany(dt);advanceEconomy(dt);advanceLoot(dt);advanceRumors(dt);advanceHammer(dt);advanceTownSounds(dt);updateView(dt);updateEnemyPlates();innCutaway(performance.now()/1000);squareAtmosphere();renderer.render(scene,camera);frame=requestAnimationFrame(tick);
 }
 updateView(0);frame=requestAnimationFrame(tick);
 // Read-only diagnostics for live verification; no simulation depends on this view.
@@ -1526,6 +1526,19 @@ const auroraMat=new THREE.ShaderMaterial({uniforms:auroraUniforms,transparent:tr
 const auroraBands=new THREE.Group();nightSky.add(auroraBands);
 for(let i=0;i<3;i++){const band=new THREE.Mesh(new THREE.PlaneGeometry(950,90,48,1),auroraMat);band.position.set((i-1)*110,260+i*68,-670-i*35);band.rotation.y=(i-1)*.12;band.raycast=()=>{};auroraBands.add(band);}
 function updateAurora(night){auroraUniforms.time.value=worldDawns*1200+worldSeconds;auroraUniforms.opacity.value=auroraNight()?night:0;auroraBands.visible=!inInn&&auroraNight()&&night>.001;}
+
+
+const meteorPositions=new Float32Array(9),meteorColors=new Float32Array([0,0,0,.5,.55,.65,1,.91,.72]);
+const meteorGeo=new THREE.BufferGeometry();meteorGeo.setAttribute('position',new THREE.BufferAttribute(meteorPositions,3));meteorGeo.setAttribute('color',new THREE.BufferAttribute(meteorColors,3));
+const meteor=new THREE.Line(meteorGeo,new THREE.LineBasicMaterial({vertexColors:true,transparent:true,opacity:0,depthWrite:false,fog:false,blending:THREE.AdditiveBlending}));meteor.frustumCulled=false;meteor.raycast=()=>{};nightSky.add(meteor);
+let meteorSerial=0,meteorWait=90,meteorAge=2,meteorClock=0;const meteorEvents=[],meteorStart=new THREE.Vector3(),meteorVelocity=new THREE.Vector3();
+function advanceMeteors(dt){
+ const visible=!inInn&&cycleState().night>.8;meteor.visible=visible&&meteorAge<.85;if(!visible)return;
+ meteorClock+=dt;meteorWait-=dt;meteorAge+=dt;
+ if(meteorWait<=0){const h=nightHash(++meteorSerial);meteorAge=0;meteorStart.set((h%900)-450,430+(h%210),-680);meteorVelocity.set(170+(h%90),-115,30);meteorWait=h%5===0?1.4+(h%10)/10:60+(h%121);meteorEvents.push({at:meteorClock,next:meteorWait,burst:h%5===0});if(meteorEvents.length>80)meteorEvents.shift();}
+ meteor.visible=meteorAge<.85;meteor.material.opacity=Math.max(0,1-meteorAge/.85)*cycleState().night;
+ for(let i=0;i<3;i++){const age=Math.max(0,meteorAge-(2-i)*.075);meteorPositions[i*3]=meteorStart.x+meteorVelocity.x*age;meteorPositions[i*3+1]=meteorStart.y+meteorVelocity.y*age;meteorPositions[i*3+2]=meteorStart.z+meteorVelocity.z*age;}meteorGeo.attributes.position.needsUpdate=true;
+}
 
 const townNightLights=[];squareRoot.traverse(o=>{if(o.isPointLight)townNightLights.push(o);});
 const cycleA=new THREE.Color(),cycleB=new THREE.Color();
