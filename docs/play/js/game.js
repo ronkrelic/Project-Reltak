@@ -1035,7 +1035,7 @@ function tick(now){
  simulate(movementIntent(),keys.has('ShiftLeft')||keys.has('ShiftRight'),dt);
  for(const enemy of enemies)updateGoblin(dt,enemy);
  updateProjectiles(dt);
- if(!resting)advanceWorldTime(clockDelta);restPrompt.hidden=!canRest();advanceMeteors(dt);advanceDistant(dt);advanceMarsh(dt);advanceClouds(dt);advanceWildlife(dt);advanceAmbience(dt);advanceFarm(dt);advanceCompany(dt);advanceEconomy(dt);advanceLoot(dt);advanceRumors(dt);advanceHammer(dt);advanceTownSounds(dt);updateView(dt);updateEnemyPlates();innCutaway(performance.now()/1000);squareAtmosphere();renderer.render(scene,camera);frame=requestAnimationFrame(tick);
+ if(!resting)advanceWorldTime(clockDelta);restPrompt.hidden=!canRest();advanceMeteors(dt);advanceDistant(dt);advanceMarsh(dt);advanceClouds(dt);advanceWildlife(dt);advanceAmbience(dt);advanceFarm(dt);advanceRoutines(dt);advanceCompany(dt);advanceEconomy(dt);advanceLoot(dt);advanceRumors(dt);advanceHammer(dt);advanceTownSounds(dt);updateView(dt);updateEnemyPlates();innCutaway(performance.now()/1000);squareAtmosphere();renderer.render(scene,camera);frame=requestAnimationFrame(tick);
 }
 updateView(0);frame=requestAnimationFrame(tick);
 // Read-only diagnostics for live verification; no simulation depends on this view.
@@ -1658,9 +1658,10 @@ const rumorText=document.createElement('p');rumorText.setAttribute('aria-live','
 let rumorWait=7,rumorLife=0,rumorIndex=0,rumorVisit=new Set(),rumorHistory=[];
 function advanceRumors(dt){
  rumorLife=Math.max(0,rumorLife-dt);rumorText.style.opacity=rumorLife>0?'1':'0';if(!rumorLife)rumorText.textContent='';
- if(!inInn||interiorKind!=='tavern'){rumorVisit.clear();rumorWait=7;rumorLife=0;rumorText.textContent='';return;}
+ if(inInn&&interiorKind!=='tavern'){rumorVisit.clear();rumorWait=7;rumorLife=0;rumorText.textContent='';return;}
+ for(let i=0;i<patrons.length;i++){const p=patrons[i].getWorldPosition(new THREE.Vector3());if(Math.hypot(actor.position.x-p.x,actor.position.z-p.z)>6)rumorVisit.delete(i);}
  rumorWait-=dt;if(rumorWait>0||rumorLife>0)return;
- const i=patrons.findIndex((g,i)=>!rumorVisit.has(i)&&Math.hypot(actor.position.x-40-g.position.x,actor.position.z-g.position.z)<2.8);
+ const i=patrons.findIndex((g,i)=>{const p=g.getWorldPosition(new THREE.Vector3());return !rumorVisit.has(i)&&((g.parent===tavernRoot)===(inInn&&interiorKind==='tavern'))&&Math.hypot(actor.position.x-p.x,actor.position.z-p.z)<2.8;});
  if(i<0)return;rumorVisit.add(i);const line=rumors[rumorIndex++%rumors.length];rumorText.textContent=line;rumorHistory.push(line);rumorHistory=rumorHistory.slice(-12);rumorLife=5;rumorWait=24;
 }
 
@@ -1876,3 +1877,24 @@ function advanceFarm(dt){let n=0;const hour=worldSeconds/50,night=hour<6||hour>=
  }farmBatch.count=n;farmBatch.instanceMatrix.needsUpdate=true;if(farmBatch.instanceColor)farmBatch.instanceColor.needsUpdate=true;
 }
 advanceFarm(0);
+
+// Public company uses hand-laid outdoor waypoints, never the player's door transition.
+const routinePeople=[innkeeper,...patrons].map((g,i)=>({g,home:g.position.clone(),outside:false,leg:0,returning:false,start:i?7:11,end:i?17:13,route:i?[[80,-10],[80,0],[80,11],[80,17],[80+(i-2)*4,17],[80+(i-2)*4,30]]:[[80,-10],[80,0],[80,-10],[96,-10],[98,-16]]}));
+function routineMove(g,target,dt,speed=.65){const p=g.position,dx=target[0]-p.x,dz=target[1]-p.z,d=Math.hypot(dx,dz);if(d>.04){const step=Math.min(d,speed*dt),x=p.x+dx/d*step,z=p.z+dz/d*step;
+ const blocked=squareSolids.some(b=>Math.abs(x-80-b.x)<b.w/2+.25&&Math.abs(z-b.z)<b.d/2+.25);
+ if(blocked)return false;p.x=x;p.z=z;g.userData.facing=Math.atan2(dx,dz);p.y=terrainHeight(x,z);}return d<.1;}
+function advanceRoutines(dt){const h=worldSeconds/50;
+ for(const r of routinePeople){const wants=h>=r.start&&h<r.end;
+ if(wants&&!r.outside){tavernRoot.remove(r.g);outdoor.add(r.g);r.g.position.set(r.route[0][0],terrainHeight(...r.route[0]),r.route[0][1]);r.outside=true;r.leg=1;r.returning=false;}
+ if(!r.outside)continue;
+ if(!wants&&!r.returning){r.returning=true;r.leg=Math.min(r.leg,r.route.length-1);}
+ if(routineMove(r.g,r.route[r.leg],dt)){
+ if(r.returning){if(r.leg>0)r.leg--;else{outdoor.remove(r.g);tavernRoot.add(r.g);r.g.position.copy(r.home);r.outside=false;r.g.userData.facing=0;}}
+ else if(r.leg<r.route.length-1)r.leg++;
+ else if(r.g!==innkeeper&&Math.floor(worldSeconds/35)%2===0){r.leg=r.route.length-2;}
+ }
+ }
+ // Shopkeeper's trade hours are unchanged. The short daily walk stays before the counter.
+ const target=h>=5.8&&h<6?[57,4]:h>=6&&h<17.8?[57,8]:h>=17.8&&h<18?[57,4]:[57,1];
+ routineMove(shopKeeper,target,dt,.5);
+}
