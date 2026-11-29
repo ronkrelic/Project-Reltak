@@ -1690,3 +1690,13 @@ export function economySmoke(){
  place(57,2);worldSeconds=400;for(let i=0;i<18;i++)simulate(new THREE.Vector3(0,0,1),false,.05);advanceEconomy(0);out.shopWalk={position:actor.position.toArray(),near:nearShop(),groundError:actor.position.y-playerGround(actor.position.x,actor.position.z)};
  out.final=economyReport();console.info('ECONOMY_SMOKE',JSON.stringify(out));return out;
 }
+
+// Opt-in live diagnostic entry; regular play never takes this path.
+if(new URLSearchParams(location.search).get('smoke')==='economy')ready.then(async()=>{
+ const transcript={at:new Date().toISOString(),initial:snapshot()};
+ try{
+ transcript.economy=economySmoke();transcript.interiors=townInteriorSmoke();transcript.gameplay=gameplaySmoke();transcript.expedition=expeditionSmoke();transcript.terrain=terrainPlacementReport();transcript.cycle=cycleRegressionSmoke();transcript.rest=await restSmoke();transcript.company=townLifeSmoke();transcript.environment=environmentSmoke();transcript.audio=await environmentAudioSmoke();
+ transcript.counterPerformance=[];const saved={p:actor.position.clone(),inside:inInn,kind:interiorKind,seconds:worldSeconds};for(const seconds of [600,1100])for(const kind of ['square','tavern']){worldSeconds=seconds;inInn=kind==='tavern';interiorKind='tavern';actor.position.set(kind==='square'?80:40,0,0);squareAtmosphere();updateView(1);renderer.render(scene,camera);transcript.counterPerformance.push({seconds,kind,calls:renderer.info.render.calls,triangles:renderer.info.render.triangles});}actor.position.copy(saved.p);inInn=saved.inside;interiorKind=saved.kind;worldSeconds=saved.seconds;squareAtmosphere();
+ }catch(e){transcript.error=String(e);console.error('ECONOMY_REGRESSION',e);}
+ const output=document.createElement('script');output.id='economy-smoke-result';output.type='application/json';output.textContent=JSON.stringify(transcript);document.body.append(output);console.info('ECONOMY_REGRESSION_COMPLETE',JSON.stringify(transcript));
+}).catch(e=>console.error('ECONOMY_REGRESSION',e));
