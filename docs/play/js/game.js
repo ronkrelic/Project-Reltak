@@ -1018,7 +1018,7 @@ function tick(now){
  simulate(movementIntent(),keys.has('ShiftLeft')||keys.has('ShiftRight'),dt);
  for(const enemy of enemies)updateGoblin(dt,enemy);
  updateProjectiles(dt);
- if(!resting)worldSeconds=(worldSeconds+clockDelta)%DAY_SECONDS;restPrompt.hidden=!canRest();advanceDistant(dt);advanceMarsh(dt);advanceClouds(dt);advanceWildlife(dt);advanceAmbience(dt);advanceCompany(dt);advanceEconomy(dt);advanceLoot(dt);advanceRumors(dt);advanceHammer(dt);advanceTownSounds(dt);updateView(dt);updateEnemyPlates();innCutaway(performance.now()/1000);squareAtmosphere();renderer.render(scene,camera);frame=requestAnimationFrame(tick);
+ if(!resting)advanceWorldTime(clockDelta);restPrompt.hidden=!canRest();advanceDistant(dt);advanceMarsh(dt);advanceClouds(dt);advanceWildlife(dt);advanceAmbience(dt);advanceCompany(dt);advanceEconomy(dt);advanceLoot(dt);advanceRumors(dt);advanceHammer(dt);advanceTownSounds(dt);updateView(dt);updateEnemyPlates();innCutaway(performance.now()/1000);squareAtmosphere();renderer.render(scene,camera);frame=requestAnimationFrame(tick);
 }
 updateView(0);frame=requestAnimationFrame(tick);
 // Read-only diagnostics for live verification; no simulation depends on this view.
@@ -1496,7 +1496,10 @@ export async function environmentAudioSmoke(){const saved={p:actor.position.clon
 export function environmentSurfaceSmoke(){const saved=cloudUniforms.time.value;const patch=(x,z,t)=>{const mod=v=>((v+450)%900+900)%900-450,p=[x-.72*t,z-.28*t],a=1-smooth((Math.hypot(mod(p[0])/260,mod(p[1])/185)-.12)/.88),b=1-smooth((Math.hypot(mod(p[0]-370)/190,mod(p[1]-680)/240)-.1)/.9);return .16*Math.max(a,b);};const rows=[0,90,180].map(dt=>({seconds:saved+dt,roadAlpha:patch(80,160,saved+dt),fenceAlpha:patch(60,160,saved+dt),enemyAlpha:patch(72,70,saved+dt)}));const report={rows,minimumBackgroundContribution:.84,roads:roadMeshes.map(m=>({visible:m.visible,opacity:m.material.opacity,terrainLift:.025})),enemies:enemies.map(e=>({visible:e.group.visible,alive:e.alive})),fenceSegments:fenceRuns.length,terrainVertexCount:terrainGeo.attributes.position.count,lift:.06,rayHits:new THREE.Raycaster(new THREE.Vector3(80,100,160),new THREE.Vector3(0,-1,0)).intersectObject(cloudSkin,true).length};console.info('SURFACE_READABILITY_SMOKE',JSON.stringify(report));return report;}
 
 // A simulation clock, independent of view/camera mode. A fresh session is 08:00.
-const DAY_SECONDS=1200;let worldSeconds=400;
+const DAY_SECONDS=1200;let worldSeconds=400,worldDawns=0;
+function advanceWorldTime(dt){worldDawns+=Math.floor((worldSeconds+dt-300)/DAY_SECONDS)-Math.floor((worldSeconds-300)/DAY_SECONDS);worldSeconds=(worldSeconds+dt)%DAY_SECONDS;}
+const moonSeed=5;
+function moonPhase(){return (moonSeed+worldDawns)%8;}
 const daylightKeys=[
  [0,0x080f22,0x080f22,.32,.12,0xb1c8ff,65,700],
  [250,0x1c2740,0x293344,.38,.18,0xa9bfff,70,800],
@@ -1509,7 +1512,8 @@ const daylightKeys=[
  [1200,0x080f22,0x080f22,.32,.12,0xb1c8ff,65,700]];
 const worldHemisphere=scene.children.find(o=>o.isHemisphereLight);
 const nightSky=new THREE.Group();outdoor.add(nightSky);
-const nightMoon=new THREE.Mesh(new THREE.SphereGeometry(13,16,12),new THREE.MeshBasicMaterial({color:0xe4edff,fog:false,transparent:true,depthWrite:false}));nightSky.add(nightMoon);
+const moonUniforms={phase:{value:0},opacity:{value:0}};
+const nightMoon=new THREE.Mesh(new THREE.PlaneGeometry(26,26),new THREE.ShaderMaterial({uniforms:moonUniforms,transparent:true,depthWrite:false,fog:false,vertexShader:'varying vec2 p;void main(){p=uv*2.-1.;gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.);}',fragmentShader:'varying vec2 p;uniform float phase;uniform float opacity;void main(){float r=dot(p,p);if(r>1.)discard;vec3 n=vec3(p,sqrt(1.-r));float a=phase*6.2831853/8.;float lit=smoothstep(-.025,.025,dot(n,vec3(sin(a),0.,-cos(a))));gl_FragColor=vec4(vec3(1.,.69,.32),opacity*lit); }'}));nightSky.add(nightMoon);
 const starVertices=[];for(let i=0;i<600;i++){const u=((i*0.61803398875)%1)*Math.PI*2,y=.08+.9*((i*.754877666)%1),r=Math.sqrt(1-y*y);starVertices.push(Math.cos(u)*r*1250,y*1250,Math.sin(u)*r*1250);}
 const starGeo=new THREE.BufferGeometry();starGeo.setAttribute('position',new THREE.Float32BufferAttribute(starVertices,3));
 const nightStars=new THREE.Points(starGeo,new THREE.PointsMaterial({color:0xdbe6ff,size:1.6,sizeAttenuation:false,transparent:true,opacity:0,depthWrite:false,fog:false}));nightSky.add(nightStars);nightSky.traverse(o=>o.raycast=()=>{});
@@ -1523,7 +1527,7 @@ function applyDaylight(){
  worldHemisphere.intensity=inInn?1.4:mix(3);worldHemisphere.color.setHex(inInn?0xb9d2ff:0xb9d2ff).lerp(cycleB.setHex(0x738bbb),inInn?0:night*.65);
  morning.intensity=mix(4);morning.color.copy(cycleBlend(a[5],b[5],f));
  const arc=(t-300)/700*Math.PI;morning.position.set(80-500*Math.cos(arc),Math.max(12,500*Math.sin(arc)),-200);morning.target.position.set(80,0,0);
- nightSky.position.copy(camera.position);nightMoon.position.set(-400,650,-700);nightMoon.material.opacity=night;nightStars.material.opacity=night*.85;nightSky.visible=!inInn&&night>.001;
+ nightSky.position.copy(camera.position);nightMoon.position.set(-400,650,-700);nightMoon.quaternion.copy(camera.quaternion);moonUniforms.phase.value=moonPhase();moonUniforms.opacity.value=night;nightMoon.material.opacity=night;nightStars.material.opacity=night*.85;nightSky.visible=!inInn&&night>.001;
  chapelWindowMaterial.emissiveIntensity=.3+night*2;
  squareGlow.emissiveIntensity=.08+night*1.5;lampMat.emissiveIntensity=.06+night*1.6;
  townNightLights.forEach((o,i)=>{o.intensity=night*9;o.visible=i<2&&night>.001;});
@@ -1541,7 +1545,7 @@ async function restAtBed(){
  const before={hp:playerHP,focus,seconds:worldSeconds};
  doorVeil.style.background='#000';doorVeil.style.transition='opacity 450ms';doorVeil.style.opacity='1';
  await new Promise(r=>setTimeout(r,500));
- const passed=(400-worldSeconds+DAY_SECONDS)%DAY_SECONDS||DAY_SECONDS;worldSeconds=400;
+ const passed=(400-worldSeconds+DAY_SECONDS)%DAY_SECONDS||DAY_SECONDS;advanceWorldTime(passed);worldSeconds=400;
  playerHP=stats.hp;focus=2;spentCamp.clear();updateBars();refreshAbilities();
  actor.position.set(...innSpawn);view.anchor.copy(actor.position).y+=CAMERA_HEAD_HEIGHT;jumpAirborne=false;jumpVelocity=0;squareAtmosphere();updateView(0);
  await new Promise(r=>setTimeout(r,250));doorVeil.style.opacity='0';
