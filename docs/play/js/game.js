@@ -1010,7 +1010,7 @@ function tick(now){
  simulate(movementIntent(),keys.has('ShiftLeft')||keys.has('ShiftRight'),dt);
  for(const enemy of enemies)updateGoblin(dt,enemy);
  updateProjectiles(dt);
- if(!resting)worldSeconds=(worldSeconds+clockDelta)%DAY_SECONDS;restPrompt.hidden=!canRest();advanceDistant(dt);advanceMarsh(dt);advanceClouds(dt);advanceWildlife(dt);advanceAmbience(dt);advanceCompany(dt);advanceRumors(dt);advanceHammer(dt);updateView(dt);updateEnemyPlates();innCutaway(performance.now()/1000);squareAtmosphere();renderer.render(scene,camera);frame=requestAnimationFrame(tick);
+ if(!resting)worldSeconds=(worldSeconds+clockDelta)%DAY_SECONDS;restPrompt.hidden=!canRest();advanceDistant(dt);advanceMarsh(dt);advanceClouds(dt);advanceWildlife(dt);advanceAmbience(dt);advanceCompany(dt);advanceRumors(dt);advanceHammer(dt);advanceTownSounds(dt);updateView(dt);updateEnemyPlates();innCutaway(performance.now()/1000);squareAtmosphere();renderer.render(scene,camera);frame=requestAnimationFrame(tick);
 }
 updateView(0);frame=requestAnimationFrame(tick);
 // Read-only diagnostics for live verification; no simulation depends on this view.
@@ -1588,5 +1588,31 @@ function advanceHammer(dt){hammerWait-=dt;if(hammerWait>0)return;hammerWait=.72+
 function chapelQuiet(x,z){return 1-smooth((Math.hypot(x-80,z+34)-13)/15);}
 // The chapel is closed: warm candle-lit panes sit in its existing window recesses.
 const chapelWindowMaterial=new THREE.MeshStandardMaterial({color:0x9c703b,emissive:0xffa344,emissiveIntensity:.3,roughness:.85});
-const chapelCandles=new THREE.Group();chapelCandles.position.set(80,terrainHeight(80,-34),-34);squareRoot.add(chapelCandles);
+const chapelCandles=new THREE.Group();chapelCandles.position.set(0,terrainHeight(80,-34),-34);squareRoot.add(chapelCandles);
 for(const x of [-3.1,3.1]){const pane=new THREE.Mesh(new THREE.BoxGeometry(1,.95,.025),chapelWindowMaterial);pane.position.set(x,2.05,5.17);pane.raycast=()=>{};chapelCandles.add(pane);for(const dx of [-.22,.22]){const wax=new THREE.Mesh(new THREE.CylinderGeometry(.035,.045,.22,5),new THREE.MeshBasicMaterial({color:0xe3ca91}));wax.position.set(x+dx,1.72,5.2);wax.raycast=()=>{};chapelCandles.add(wax);const flame=new THREE.Mesh(new THREE.ConeGeometry(.045,.13,5),chapelWindowMaterial);flame.position.set(x+dx,1.9,5.21);flame.raycast=()=>{};chapelCandles.add(flame);}}
+
+let bellPrevious=null,murmurWait=0;const bellHistory=[];
+function tavernLevel(x,z,inside,kind,night){return (inside?(kind==='tavern'?1:0):Math.pow(Math.max(0,1-Math.hypot(x-80,z+12)/32),2)*.38)*(.65+.55*night);}
+function advanceTownSounds(dt){
+ const phase=worldSeconds%DAY_SECONDS,night=cycleState().night;
+ if(bellPrevious!==null){const elapsed=(phase-bellPrevious+DAY_SECONDS)%DAY_SECONDS;if(elapsed<100)for(const hour of [300,600,900]){const crossed=(hour-bellPrevious+DAY_SECONDS)%DAY_SECONDS;if(crossed>0&&crossed<=elapsed){const volume=.065*townFalloff(80,-34,190)*(1-.55*chapelQuiet(actor.position.x,actor.position.z));if(townTone(ambience?.context,330,volume,4,true)){townSoundStats.bell++;bellHistory.push(hour);}}}}
+ bellPrevious=phase;murmurWait-=dt;if(murmurWait>0)return;murmurWait=.45+Math.random()*.5;
+ const level=tavernLevel(actor.position.x,actor.position.z,inInn,interiorKind,night);
+ if(townTone(ambience?.context,95+Math.random()*65,.018*level,.7))townSoundStats.murmur++;
+ if(Math.random()<.12)townTone(ambience?.context,[196,220,261.63][Math.floor(Math.random()*3)],.008*level,1.3);
+}
+export function townLifeSmoke(){
+ const saved={p:actor.position.clone(),inside:inInn,kind:interiorKind,time:worldSeconds},out={rumors:[],phases:[],hammer:[],bells:[],performance:[]};
+ try{
+ inInn=true;interiorKind='tavern';rumorVisit.clear();
+ for(let i=0;i<patrons.length;i++){const p=patrons[i].position;actor.position.set(40+p.x,0,p.z);rumorWait=0;rumorLife=0;advanceRumors(.1);const text=rumorText.textContent;advanceRumors(6);out.rumors.push({text,expired:rumorText.textContent==='',opacity:rumorText.style.opacity});}
+ for(const seconds of [600,1100]){worldSeconds=seconds;squareAtmosphere();out.phases.push({seconds,keeper:innkeeper.position.toArray(),keeperWorld:[40+innkeeper.position.x,0,innkeeper.position.z],patrons:patrons.length,rayHits:new THREE.Raycaster(new THREE.Vector3(36.1,1.5,-2),new THREE.Vector3(0,0,-1)).intersectObject(innkeeper,true).length,nameplates:townsfolk.reduce((n,g)=>n+g.children.filter(c=>c.isSprite||c.element).length,0),windowEmission:chapelWindowMaterial.emissiveIntensity});}
+ inInn=false;for(const seconds of [600,1100])for(const distance of [10,30]){worldSeconds=seconds;actor.position.set(105+distance,0,-25);hammerWait=0;const before=townSoundStats.hammer;advanceHammer(1);out.hammer.push({seconds,distance,gain:cycleState().night>.15?0:.11*townFalloff(105,-25,65),fired:townSoundStats.hammer-before});}
+ actor.position.set(80,0,0);for(const at of [300,600,900]){worldSeconds=at-1;bellPrevious=at-1;worldSeconds=at;const before=townSoundStats.bell;advanceTownSounds(1);out.bells.push({at,fired:townSoundStats.bell-before});}
+ out.stillness={outside:ambientTargets(80,-65,false),inside:ambientTargets(80,-34,false),birdMultiplierInside:1-chapelQuiet(80,-34)};
+ out.falloff=[0,50,150,200].map(d=>{actor.position.set(80+d,0,-34);return {distance:d,gain:townFalloff(80,-34,190)};});
+ out.tavern=[0,1].map(n=>({night:n,door:tavernLevel(80,-12,false,'',n),street:tavernLevel(80,12,false,'',n),interior:tavernLevel(0,0,true,'tavern',n)}));
+ for(const seconds of [600,1100]){worldSeconds=seconds;out.performance.push({seconds,samples:environmentSamples()});for(const [stage,x,z,inside] of [['square',80,0,false],['tavern',40,2,true]]){inInn=inside;interiorKind='tavern';actor.position.set(x,inside?0:playerGround(x,z),z);squareAtmosphere();updateView(1);renderer.render(scene,camera);out.performance.push({seconds,stage,calls:renderer.info.render.calls,triangles:renderer.info.render.triangles});}}
+ out.audio=ambientReport();out.nullTone=townTone(null,330,.1,1);out.terrain=terrainPlacementReport();return out;
+ }finally{actor.position.copy(saved.p);inInn=saved.inside;interiorKind=saved.kind;worldSeconds=saved.time;bellPrevious=null;rumorLife=0;rumorText.textContent='';rumorVisit.clear();squareAtmosphere();}
+}
