@@ -150,7 +150,7 @@ for(let i=0;i<32;i++){const a=i/32*Math.PI*2,x=-460+Math.cos(a)*10,z=20+Math.sin
 // Distant scenery only. Independent session-seeded stream never perturbs terrain RNG.
 // Outdoor seconds: first perch 18-55s, then bare 95-210s / perched 35-85s
 // (mean onset interval 212.5s). Flights: first 100-210s, later 180-360s
-// plus 42-58s transit (mean 320s). Unseen calls 420-780s; visible calls
+// with 42-58s transit inside each wait (mean onset interval 270s). Unseen calls 420-780s; visible calls
 // have 28% perch / 45% flight probability. Nothing is announced to the HUD.
 let omenSeed=(Date.now()^0x71ac39)>>>0;
 function omenRandom(){omenSeed=(Math.imul(1664525,omenSeed)+1013904223)>>>0;return omenSeed/4294967296;}
@@ -179,9 +179,15 @@ const scorchSamples=[];
 const agedChar=new THREE.MeshStandardMaterial({color:0x494b40,roughness:1,side:THREE.DoubleSide});
 // Small triangles sample the exact ground surface at every vertex, offset only to avoid z fighting.
 for(const [cx,cz,r] of [[-467,24,4],[-453,13,3]]){
- const p=[],ix=[];for(let z=0;z<=8;z++)for(let x=0;x<=8;x++){const wx=cx+(x/8-.5)*r,wz=cz+(z/8-.5)*r,h=terrainHeight(wx,wz);p.push(wx,h+.025,wz);scorchSamples.push([wx,h,wz]);}
- for(let z=0;z<8;z++)for(let x=0;x<8;x++){const k=z*9+x;ix.push(k,k+9,k+1,k+1,k+9,k+10);}
- const g=new THREE.BufferGeometry();g.setAttribute('position',new THREE.Float32BufferAttribute(p,3));g.setIndex(ix);g.computeVertexNormals();outdoor.add(new THREE.Mesh(g,agedChar));
+ const p=[],loX=cx-r/2,hiX=cx+r/2,loZ=cz-r/2,hiZ=cz+r/2;
+ for(let j=Math.floor((loZ+900)/CELL);j<=Math.floor((hiZ+900)/CELL);j++)for(let i=Math.floor((loX+900)/CELL);i<=Math.floor((hiX+900)/CELL);i++){
+  const x=i*CELL-900,z=j*CELL-900;
+  for(let poly of [[[x,z],[x,z+CELL],[x+CELL,z]],[[x+CELL,z+CELL],[x+CELL,z],[x,z+CELL]]]){
+   for(const [axis,bound,sign] of [[0,loX,1],[0,hiX,-1],[1,loZ,1],[1,hiZ,-1]])if(poly.length)poly=clipRoad(poly,axis,bound,sign);
+   for(let k=1;k<poly.length-1;k++)for(const [wx,wz] of [poly[0],poly[k],poly[k+1]]){const h=terrainHeight(wx,wz);p.push(wx,h+.025,wz);scorchSamples.push([wx,h,wz]);}
+  }
+ }
+ const g=new THREE.BufferGeometry();g.setAttribute('position',new THREE.Float32BufferAttribute(p,3));g.computeVertexNormals();outdoor.add(new THREE.Mesh(g,agedChar));
 }
 for(let i=0;i<32;i++)if(i%5===0||i===9)ruin.setColorAt(i,new THREE.Color(i%2?0x6b6b5c:0x53564b));
 let omenAudio=null,omenUnlocked=false,omenCryCount=0;
@@ -204,7 +210,7 @@ function beginDistantFlight(){
  const x=omenRandom()<.5?-620:620,a=new THREE.Vector3(x,560,-780),b=new THREE.Vector3(-x,560,-780);
  // Entire path is north of the plateau. Reject if its swept 40m envelope is too near.
  if(segmentDistance(actor.position.x,actor.position.z,[a.x,a.z],[b.x,b.z])<460)return false;
- omenState.flight={a,b,t:0,duration:omenRange(42,58),min:Infinity};skyShape.position.copy(a);skyShape.rotation.y=Math.atan2(b.x-a.x,b.z-a.z);skyShape.visible=true;return true;
+ omenState.flight={a,b,t:0,duration:omenRange(42,58),min:Infinity,overPlateau:false,minY:560,maxY:560};skyShape.position.copy(a);skyShape.rotation.y=Math.atan2(b.x-a.x,b.z-a.z);skyShape.visible=true;return true;
 }
 const omenHistory=[];
 function advanceDistant(dt){
@@ -213,8 +219,8 @@ function advanceDistant(dt){
  if(s.perchWait<=0){s.perch=!s.perch;s.perchWait=omenRange(...(s.perch?[35,85]:[95,210]));omenHistory.push({event:s.perch?'perch on':'perch off'});if(s.perch&&omenRandom()<.28)distantCall();}
  perchShape.visible=s.perch&&actor.position.distanceTo(perchShape.position)>460;
  if(!s.flight&&s.flightWait<=0){if(beginDistantFlight()&&omenRandom()<.45)distantCall();s.flightWait=omenRange(180,360);}
- if(s.flight){const f=s.flight;f.t+=dt;skyShape.position.lerpVectors(f.a,f.b,Math.min(1,f.t/f.duration));const clearance=actor.position.distanceTo(skyShape.position)-40;f.min=Math.min(f.min,clearance);skyShape.visible=clearance>400;
-  if(clearance<=400||f.t>=f.duration){omenHistory.push({event:clearance<=400?'flight withdrawn':'flight complete',minimumClearance:f.min,plateau:false});s.flight=null;skyShape.visible=false;}
+ if(s.flight){const f=s.flight;f.t+=dt;skyShape.position.lerpVectors(f.a,f.b,Math.min(1,f.t/f.duration));const clearance=actor.position.distanceTo(skyShape.position)-40;f.min=Math.min(f.min,clearance);f.overPlateau ||= Math.abs(skyShape.position.x-80)<64&&Math.abs(skyShape.position.z+18)<44;f.minY=Math.min(f.minY,skyShape.position.y);f.maxY=Math.max(f.maxY,skyShape.position.y);skyShape.visible=clearance>400;
+  if(clearance<=400||f.t>=f.duration){omenHistory.push({event:clearance<=400?'flight withdrawn':'flight complete',minimumClearance:f.min,plateau:f.overPlateau,minY:f.minY,maxY:f.maxY});s.flight=null;skyShape.visible=false;}
  }
  if(s.cryWait<=0){if(!s.perch&&!s.flight)distantCall();s.cryWait=omenRange(420,780);}
  if(omenHistory.length>40)omenHistory.shift();
