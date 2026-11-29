@@ -724,7 +724,7 @@ function damageGoblin(amount,crit,goblin){
  playGoblin('hit',goblin);
 }
 function killGoblin(goblin){
- if(!goblin.alive)return;dropGoblinLoot(goblin);
+ if(!goblin.alive)return;dropGoblinLoot(goblin);bountyKill();
  goblin.alive=false;goblin.state='dead';goblin.deadClock=0;goblin.rootSeconds=0;
  if(enemies.every(e=>!e.alive)){spentCombat.clear();quarry=false;guard=null;refreshAbilities();log('COMBAT','The clearing is still. Combat abilities renewed.');}
  playGoblin('death',goblin);
@@ -1638,7 +1638,7 @@ shopPanel.style.cssText=economyStyle+'position:fixed;right:18px;top:70px;z-index
 const shopKeeper=tavernFigure(0,0,0x65715b);tavernRoot.remove(shopKeeper);outdoor.add(shopKeeper);shopKeeper.position.set(57,terrainHeight(57,8),8);shopKeeper.rotation.y=Math.PI;shopKeeper.userData.facing=Math.PI;
 function shopOpen(){const hour=cycleState().t/50;return hour>=6&&hour<18;}
 function nearShop(){return !inInn&&!playerDead&&Math.hypot(actor.position.x-57,actor.position.z-5.4)<3.3;}
-function economyHUD(){economyStatus.textContent='Gold '+gold+' · rough bead '+roughBeads;}
+function economyHUD(){economyStatus.textContent='Gold '+gold+' · rough bead '+roughBeads+(bounty.accepted?' · '+(bounty.claimed?'Complete':bounty.kills+'/5'):'');}
 function trade(kind){
  if(!nearShop()||!shopOpen())return false;
  if(kind==='bead'){if(roughBeads<1){log('SHOP','No rough bead');return false;}roughBeads--;goldChange(3,'Sell rough bead');return true;}
@@ -1648,10 +1648,9 @@ function trade(kind){
  const hp=playerHP,fp=focus;goldChange(-price,'Buy '+kind);if(kind==='remedy')playerHP=Math.min(stats.hp,playerHP+30);else focus=Math.min(2,focus+1);updateBars();refreshAbilities();log('SHOP',kind+': HP '+hp+' -> '+playerHP+'; Focus '+fp+' -> '+focus);return true;
 }
 shopPanel.addEventListener('click',e=>{const kind=e.target.dataset.trade;if(kind==='close')shopPanel.style.display='none';else if(kind)trade(kind);});
-function economyInteract(){if(nearDrink()){buyDrink();return;}if(nearShop()){if(!shopOpen()){log('SHOP','Closed · 06:00–18:00');return;}keys.clear();if(document.pointerLockElement)document.exitPointerLock();shopPanel.style.display=shopPanel.style.display==='none'?'block':'none';}}
-economyPrompt.addEventListener('click',economyInteract);window.addEventListener('keydown',e=>{if(e.code==='KeyE'&&!e.repeat&&(nearShop()||nearDrink())){e.preventDefault();economyInteract();}});
-function advanceEconomy(dt){drinkWarmth=Math.max(0,drinkWarmth-dt);drinkGlow.style.opacity=String(.12*drinkWarmth/2.5);shopKeeper.visible=!inInn&&shopOpen();if(!nearShop()||!shopOpen())shopPanel.style.display='none';economyPrompt.hidden=!(nearShop()||nearDrink());economyPrompt.textContent=nearDrink()?'Drink':shopOpen()?'Shop':'Closed · 06:00–18:00';economyHUD();}
-economyHUD();
+function economyInteract(){if(nearBoard()){keys.clear();if(document.pointerLockElement)document.exitPointerLock();boardPanel.style.display='block';advanceBounty();return;}if(nearDrink()){buyDrink();return;}if(nearShop()){if(!shopOpen()){log('SHOP','Closed · 06:00–18:00');return;}keys.clear();if(document.pointerLockElement)document.exitPointerLock();shopPanel.style.display=shopPanel.style.display==='none'?'block':'none';}}
+economyPrompt.addEventListener('click',economyInteract);window.addEventListener('keydown',e=>{if(e.code==='KeyE'&&!e.repeat&&(nearShop()||nearDrink()||nearBoard())){e.preventDefault();economyInteract();}});
+function advanceEconomy(dt){advanceBounty();drinkWarmth=Math.max(0,drinkWarmth-dt);drinkGlow.style.opacity=String(.12*drinkWarmth/2.5);shopKeeper.visible=!inInn&&shopOpen();if(!nearShop()||!shopOpen())shopPanel.style.display='none';economyPrompt.hidden=!(nearShop()||nearDrink()||nearBoard());economyPrompt.textContent=nearBoard()?'Board':nearDrink()?'Drink':shopOpen()?'Shop':'Closed · 06:00–18:00';economyHUD();}
 
 const lootPickups=[],LOOT_SECONDS=60,LOOT_RADIUS=2.8;
 const lootGeometry=new THREE.IcosahedronGeometry(.16,0);
@@ -1691,6 +1690,7 @@ export function economySmoke(){
  out.kills.push({before,materials,dropped,after:gold,afterMaterials:roughBeads,remaining:lootPickups.length,walkedTo:actor.position.toArray(),respawn:e.alive});
  }
  place(57,5.4);economyInteract();out.openPanel=shopPanel.style.display;out.transactions.push({kind:'sell',accepted:trade('bead'),state:economyReport()});playerHP=1;focus=0;out.transactions.push({kind:'remedy',accepted:trade('remedy'),state:economyReport()});out.transactions.push({kind:'tonic',accepted:trade('tonic'),state:economyReport()});
+ const keptFocus=focus;focus=2;const beforeFull=gold;out.fullPurchases={remedy:trade('remedy'),tonic:trade('tonic'),before:beforeFull,after:gold};focus=keptFocus;shopKeeper.updateMatrixWorld(true);out.shopkeeperRayHits=new THREE.Raycaster(new THREE.Vector3(57,terrainHeight(57,8)+1.5,5),new THREE.Vector3(0,0,1)).intersectObject(shopKeeper,true).length;
  for(const hour of [5.99,6,12,17.99,18,22]){worldSeconds=hour*50;advanceEconomy(0);const before=gold;out.hours.push({hour,open:shopOpen(),keeperVisible:shopKeeper.visible,closedBuy:shopOpen()?null:trade('tonic'),goldBefore:before,goldAfter:gold,panel:shopPanel.style.display});}
  place(36.1,-3.5,'tavern');playerHP=1;const before=economyReport();const accepted=buyDrink();out.drink={before,accepted,during:economyReport()};advanceEconomy(2.5);out.drink.after=economyReport();
  if(!e.alive)updateGoblin(RESPAWN_SECONDS+.01,e);place(e.home.x,e.home.z+7);damageGoblin(e.hp,false,e);advanceLoot(59);const at59=economyReport();advanceLoot(.5);const at595=economyReport();advanceLoot(.5);out.fade={at59,at595,at60:economyReport()};updateGoblin(RESPAWN_SECONDS+.01,e);
@@ -1702,8 +1702,20 @@ export function economySmoke(){
 if(new URLSearchParams(location.search).get('smoke')==='economy')ready.then(async()=>{
  const transcript={at:new Date().toISOString(),initial:snapshot()};
  try{
- transcript.economy=economySmoke();transcript.interiors=townInteriorSmoke();transcript.gameplay=gameplaySmoke();transcript.fences=terrainDetailSmoke();transcript.expedition=expeditionSmoke();transcript.terrain=terrainPlacementReport();transcript.cycle=cycleRegressionSmoke();transcript.rest=await restSmoke();transcript.company=townLifeSmoke();transcript.environment=environmentSmoke();transcript.audio=await environmentAudioSmoke();
+ transcript.economy=economySmoke();transcript.bounty=bountySmoke();transcript.interiors=townInteriorSmoke();transcript.gameplay=gameplaySmoke();transcript.fences=terrainDetailSmoke();transcript.expedition=expeditionSmoke();transcript.terrain=terrainPlacementReport();transcript.cycle=cycleRegressionSmoke();transcript.rest=await restSmoke();transcript.company=townLifeSmoke();transcript.environment=environmentSmoke();transcript.audio=await environmentAudioSmoke();
  transcript.counterPerformance=[];const saved={p:actor.position.clone(),inside:inInn,kind:interiorKind,seconds:worldSeconds};for(const seconds of [600,1100])for(const kind of ['square','tavern']){worldSeconds=seconds;inInn=kind==='tavern';interiorKind='tavern';actor.position.set(kind==='square'?80:40,0,0);squareAtmosphere();updateView(1);renderer.render(scene,camera);transcript.counterPerformance.push({seconds,kind,calls:renderer.info.render.calls,triangles:renderer.info.render.triangles});}actor.position.copy(saved.p);inInn=saved.inside;interiorKind=saved.kind;worldSeconds=saved.seconds;squareAtmosphere();
  }catch(e){transcript.error=String(e);console.error('ECONOMY_REGRESSION',e);}
  transcript.consoleIssues=[...economyIssues];transcript.noAudioContext=typeof window.AudioContext==='undefined'&&typeof window.webkitAudioContext==='undefined';const download=document.createElement('a');download.textContent='Save transcript';download.download='economy-smoke.txt';download.href=URL.createObjectURL(new Blob([JSON.stringify(transcript,null,2)],{type:'text/plain'}));download.style.cssText='position:fixed;left:10px;top:80px;z-index:9999';document.body.append(download);const saveLog=document.createElement('button');saveLog.textContent='Save log';saveLog.style.cssText='position:fixed;left:10px;top:110px;z-index:9999';saveLog.addEventListener('click',downloadLog);document.body.append(saveLog);const output=document.createElement('script');output.id='economy-smoke-result';output.type='application/json';output.textContent=JSON.stringify(transcript);document.body.append(output);console.info('ECONOMY_REGRESSION_COMPLETE',JSON.stringify(transcript));
 }).catch(e=>console.error('ECONOMY_REGRESSION',e));
+
+// One small board, one bounty, one claim per session.
+const bounty={accepted:false,kills:0,claimed:false},bountyText='goblins press the south road. thin their numbers. a reward waits.';
+const bountyBoard=new THREE.Group();bountyBoard.position.set(83,terrainHeight(83,6),6);outdoor.add(bountyBoard);
+const boardWood=new THREE.MeshStandardMaterial({color:0x71513b,roughness:1});for(const [x,y,w,h,d] of [[-.75,.9,.13,1.8,.13],[.75,.9,.13,1.8,.13],[0,1.5,2,.95,.16]]){const m=new THREE.Mesh(new THREE.BoxGeometry(w,h,d),boardWood);m.position.set(x,y,0);m.raycast=()=>{};bountyBoard.add(m);}squareSolids.push({x:3,z:6,w:2,d:.3});
+const boardPanel=document.createElement('section');boardPanel.style.cssText=shopPanel.style.cssText;boardPanel.setAttribute('aria-label','Board');boardPanel.innerHTML='<p>'+bountyText+'</p><p>5 · Gold 30</p><button>Accept</button>';boardPanel.querySelector('button').style.cssText=economyStyle;document.body.append(boardPanel);
+function nearBoard(){return !inInn&&!playerDead&&Math.hypot(actor.position.x-83,actor.position.z-6)<3;}
+function boardAction(){if(!nearBoard())return false;if(!bounty.accepted){bounty.accepted=true;log('BOUNTY',bountyText+' 0/5');economyHUD();return true;}if(bounty.kills>=5&&!bounty.claimed){bounty.claimed=true;goldChange(30,'Bounty');return true;}return false;}
+function bountyKill(){if(bounty.accepted&&!bounty.claimed&&bounty.kills<5){bounty.kills++;log('BOUNTY',bounty.kills+'/5');economyHUD();}}
+boardPanel.querySelector('button').addEventListener('click',boardAction);
+function advanceBounty(){if(!nearBoard())boardPanel.style.display='none';const b=boardPanel.querySelector('button');b.textContent=!bounty.accepted?'Accept':bounty.claimed?'Complete':bounty.kills>=5?'Claim':bounty.kills+'/5';b.disabled=bounty.accepted&&(bounty.claimed||bounty.kills<5);}
+export function bountySmoke(){const saved={p:actor.position.clone(),inside:inInn,kind:interiorKind};inInn=false;playerDead=false;actor.position.set(83,terrainHeight(83,8),8);economyInteract();const accepted=boardAction(),progress=[bounty.kills],e=enemies[0];for(let i=0;i<5;i++){if(!e.alive)updateGoblin(RESPAWN_SECONDS+.01,e);damageGoblin(e.hp,false,e);progress.push(bounty.kills);}const before=gold,claim=boardAction(),after=gold,again=boardAction();updateGoblin(RESPAWN_SECONDS+.01,e);const out={text:bountyText,accepted,progress,before,claim,after,again,afterAgain:gold,hud:economyStatus.textContent};actor.position.copy(saved.p);inInn=saved.inside;interiorKind=saved.kind;advanceBounty();console.info('BOUNTY_SMOKE',JSON.stringify(out));return out;}
