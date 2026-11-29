@@ -1008,7 +1008,7 @@ function tick(now){
  simulate(movementIntent(),keys.has('ShiftLeft')||keys.has('ShiftRight'),dt);
  for(const enemy of enemies)updateGoblin(dt,enemy);
  updateProjectiles(dt);
- advanceDistant(dt);advanceMarsh(dt);updateView(dt);updateEnemyPlates();innCutaway(performance.now()/1000);squareAtmosphere();renderer.render(scene,camera);frame=requestAnimationFrame(tick);
+ advanceDistant(dt);advanceMarsh(dt);advanceClouds(dt);updateView(dt);updateEnemyPlates();innCutaway(performance.now()/1000);squareAtmosphere();renderer.render(scene,camera);frame=requestAnimationFrame(tick);
 }
 updateView(0);frame=requestAnimationFrame(tick);
 // Read-only diagnostics for live verification; no simulation depends on this view.
@@ -1396,3 +1396,13 @@ const mooringVertices=[];for(const [x,y,z] of worldBuild.boats)mooringVertices.p
 export function placementReport(){return {boatDepths:worldBuild.boats.map(([x,y,z])=>({position:[x,y,z],ground:terrainHeight(x,z),hullBottom:-1.4})),riverReedRootError:Math.max(...bankReeds.map(r=>Math.abs(r[1]-r[4]/2-terrainHeight(r[0],r[2])))),marshReedRootError:Math.max(...marshReeds.map(r=>Math.abs(r[1]-r[4]/2-terrainHeight(r[0],r[2])))),bridgeTopVertexError:Math.max(...bridgeDeckSamples.map(([x,y,z])=>Math.abs(y-playerGround(x,z)))),foundation:shoreStone,mooringLines:3,terrainUnchanged:true};}
 
 export function terrainPlacementReport(){const p=terrainGeo.attributes.position;let error=0;for(let i=0;i<p.count;i+=137)error=Math.max(error,Math.abs(p.getY(i)-terrainHeight(p.getX(i),p.getZ(i))));const reedRoots=[...bankReeds,...marshReeds];return {terrainVertexSamples:Math.ceil(p.count/137),terrainHeightError:error,reedRootSamples:reedRoots.length,reedRootMaxError:Math.max(...reedRoots.map(r=>Math.abs(r[1]-r[4]/2-terrainHeight(r[0],r[2])))),reedMinGround:Math.min(...bankReeds.map(r=>terrainHeight(r[0],r[2]))),hazeCenterBounds:{x:[Math.min(...marshMist.map(r=>r[0])),Math.max(...marshMist.map(r=>r[0]))],z:[Math.min(...marshMist.map(r=>r[2])),Math.max(...marshMist.map(r=>r[2]))]},hazeRadius:[18,.85,14]};}
+
+// Terrain-exact translucent weather skin: one shared geometry, no shadow map.
+const cloudUniforms={time:{value:0},fogColor:{value:new THREE.Color(0xb9c4b4)}};
+const cloudMaterial=new THREE.ShaderMaterial({transparent:true,depthWrite:false,polygonOffset:true,polygonOffsetFactor:-3,polygonOffsetUnits:-3,uniforms:cloudUniforms,
+ vertexShader: `varying vec2 groundXZ;varying float eyeDepth;void main(){groundXZ=position.xz;vec4 p=modelViewMatrix*vec4(position,1.);eyeDepth=-p.z;gl_Position=projectionMatrix*p;}`,
+ fragmentShader: `uniform float time;varying vec2 groundXZ;varying float eyeDepth;void main(){vec2 p=groundXZ-vec2(.72,.28)*time;vec2 cell=mod(p+vec2(450.),vec2(900.))-vec2(450.);float a=1.-smoothstep(.12,1.,length(cell/vec2(260.,185.)));vec2 q=mod(p+vec2(80.,-230.),vec2(900.))-vec2(450.);float b=1.-smoothstep(.1,1.,length(q/vec2(190.,240.)));float dim=.16*max(a,b)*(1.-smoothstep(100.,1100.,eyeDepth));gl_FragColor=vec4(.16,.19,.23,dim);}`});
+const cloudSkin=new THREE.Mesh(terrainGeo,cloudMaterial);cloudSkin.raycast=()=>{};cloudSkin.renderOrder=2;outdoor.add(cloudSkin);
+function advanceClouds(dt){cloudUniforms.time.value=(cloudUniforms.time.value+dt)%22500;}
+export function weatherReport(){return {seconds:cloudUniforms.time.value,wind:[.72,.28],period:900,maximumOpacity:.16,sharedTerrain:cloudSkin.geometry===terrainGeo,interiorHidden:inInn&&!outdoor.visible,renderables:1,instances:0};}
+export function environmentSamples(){const saved={p:actor.position.clone(),inside:inInn,kind:interiorKind};const rows=[];for(const [stage,x,z,kind] of [['inn',-43.2,-6.5,'inn'],['chamber',120,4,'ruin'],['bridge',163,-140],['harbor',550,28],['marsh approach',550,490],['south road',80,160],['clearing',80,320]]){inInn=!!kind;if(kind)interiorKind=kind;actor.position.set(x,kind?0:playerGround(x,z),z);squareAtmosphere();updateView(1);renderer.render(scene,camera);rows.push({stage,position:actor.position.toArray(),calls:renderer.info.render.calls,triangles:renderer.info.render.triangles});}actor.position.copy(saved.p);inInn=saved.inside;interiorKind=saved.kind;squareAtmosphere();return rows;}
