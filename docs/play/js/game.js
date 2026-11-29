@@ -1577,7 +1577,7 @@ function advanceRumors(dt){
  if(!inInn||interiorKind!=='tavern'){rumorVisit.clear();rumorWait=7;rumorLife=0;rumorText.textContent='';return;}
  rumorWait-=dt;if(rumorWait>0||rumorLife>0)return;
  const i=patrons.findIndex((g,i)=>!rumorVisit.has(i)&&Math.hypot(actor.position.x-40-g.position.x,actor.position.z-g.position.z)<2.8);
- if(i<0)return;rumorVisit.add(i);const line=rumors[(rumorIndex++ +i*3)%rumors.length];rumorText.textContent=line;rumorHistory.push(line);rumorHistory=rumorHistory.slice(-12);rumorLife=5;rumorWait=24;
+ if(i<0)return;rumorVisit.add(i);const line=rumors[rumorIndex++%rumors.length];rumorText.textContent=line;rumorHistory.push(line);rumorHistory=rumorHistory.slice(-12);rumorLife=5;rumorWait=24;
 }
 
 let hammerWait=.5;const townSoundStats={hammer:0,bell:0,murmur:0};
