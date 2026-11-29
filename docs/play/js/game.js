@@ -1049,10 +1049,10 @@ const townBuildings=[
 const buildingBaseline={meshes:squareRoot.children.filter(o=>o.isMesh).length,triangles:squareRoot.children.filter(o=>o.isMesh).reduce((n,o)=>n+(o.geometry.index?o.geometry.index.count:o.geometry.attributes.position.count)/3*(o.count||1),0)};
 function buildingCorners(b){const c=Math.cos(b.rotation),s=Math.sin(b.rotation);return [[-1,-1],[-1,1],[1,1],[1,-1]].map(([i,j])=>[b.x+i*b.w/2*c+j*b.d/2*s,b.z-i*b.w/2*s+j*b.d/2*c]);}
 for(const [index,b] of townBuildings.entries()){
- const root=new THREE.Group();root.position.set(b.x-80,terrainHeight(b.x,b.z),b.z);root.rotation.y=b.rotation;squareRoot.add(root);b.baseY=root.position.y;
+ const root=new THREE.Group();root.position.set(b.x-80,terrainHeight(b.x,b.z),b.z);root.rotation.y=b.rotation;root.userData.buildingType=b.type;squareRoot.add(root);b.baseY=root.position.y;
  b.materials=['exterior-plaster-timber','roof-shingles','interior-stone-wall'];
  const tint=[0xd0c1ad,0xbeb5a7,0xb9ad98,0xc5b99f][index%4];
- const box=(x,y,z,w,h,d,color,paint=null)=>{const geo=new THREE.BoxGeometry(w,h,d),m=new THREE.Mesh(geo,paint?exteriorSurface(geo,color,paint):new THREE.MeshStandardMaterial({color,roughness:.95}));m.position.set(x,y,z);m.castShadow=true;m.receiveShadow=true;root.add(m);return m;};
+ const box=(x,y,z,w,h,d,color,paint=null)=>{const geo=new THREE.BoxGeometry(w,h,d),m=new THREE.Mesh(geo,paint?exteriorSurface(geo,color,paint):new THREE.MeshStandardMaterial({color,roughness:.95}));m.position.set(x,y,z);m.castShadow=true;m.receiveShadow=true;if(paint)m.userData.painted=paint;root.add(m);return m;};
  box(0,b.h/2,0,b.w,b.h,b.d,tint,'exterior-plaster-timber');
  if(b.stone)box(0,b.stone/2,0,b.w+.08,b.stone,b.d+.08,0xb2aea5,'interior-stone-wall');
  for(const z of [-b.d/2-.06,b.d/2+.06]){
@@ -1061,13 +1061,13 @@ for(const [index,b] of townBuildings.entries()){
  }
  if(b.roof==='hipped'){
   const geo=new THREE.ConeGeometry(1,1,4);geo.rotateY(Math.PI/4);geo.scale((b.w+.8)/Math.sqrt(2),b.w*b.pitch/2,(b.d+.8)/Math.sqrt(2));
-  const roof=new THREE.Mesh(geo,exteriorSurface(geo,0xaaa09a,'roof-shingles'));roof.position.y=b.h+b.w*b.pitch/4;root.add(roof);squareRoofs.push(roof);
+  const roof=new THREE.Mesh(geo,exteriorSurface(geo,0xaaa09a,'roof-shingles'));roof.position.y=b.h+b.w*b.pitch/4;roof.userData.painted='roof-shingles';root.add(roof);squareRoofs.push(roof);
  }else{
   const rise=b.w*b.pitch/2;
   for(const side of [-1,1]){const roof=box(side*b.w/4,b.h+rise/2,0,Math.hypot(b.w/2,rise)+.5,.18,b.d+.8,0xb0a59e,'roof-shingles');roof.rotation.z=-side*Math.atan(b.pitch);squareRoofs.push(roof);}
   for(const z of [-b.d/2,b.d/2]){
    const geo=new THREE.BufferGeometry();geo.setAttribute('position',new THREE.Float32BufferAttribute([-b.w/2,b.h,z,b.w/2,b.h,z,0,b.h+rise,z],3));geo.setAttribute('uv',new THREE.Float32BufferAttribute([0,0,b.w/6,0,b.w/12,rise/6],2));geo.computeVertexNormals();
-   const mat=exteriorSurface(geo,tint,'exterior-plaster-timber').clone();mat.side=THREE.DoubleSide;root.add(new THREE.Mesh(geo,mat));
+   const mat=exteriorSurface(geo,tint,'exterior-plaster-timber');mat.side=THREE.DoubleSide;root.add(new THREE.Mesh(geo,mat));
   }
  }
  // One closed door per exterior; the inn uses the fade trigger on its threshold.
@@ -1100,7 +1100,8 @@ export function townLayoutReport(){
  const placements=all.map(b=>{const corners=buildingCorners(b),radius=Math.hypot(b.w,b.d)/2+.7;return {...b,corners,cornerHeightErrors:corners.map(([x,z])=>Math.abs((b.baseY??0)-terrainHeight(x,z))),roadMargin:Math.min(...roads.map(r=>segmentDistance(b.x,b.z,r.a,r.b)-radius-1.9)),fenceMargin:Math.min(...fenceRuns.map(f=>segmentDistance(b.x,b.z,f.a,f.b)-radius-.45))};});
  const gates=[[45,108],[245,108],[80,160]];for(const b of placements)b.gateMargin=Math.min(...gates.map(([x,z])=>Math.hypot(b.x-x,b.z-z)-Math.hypot(b.w,b.d)/2-4));
  const overlaps=[];for(let i=0;i<all.length;i++)for(let j=i+1;j<all.length;j++){const a=all[i],b=all[j],ca=buildingCorners(a),cb=buildingCorners(b),axes=[a.rotation,b.rotation].flatMap(r=>[[Math.cos(r),-Math.sin(r)],[Math.sin(r),Math.cos(r)]]);if(axes.every(([x,z])=>{const u=ca.map(p=>p[0]*x+p[1]*z),v=cb.map(p=>p[0]*x+p[1]*z);return Math.max(...u)>Math.min(...v)&&Math.max(...v)>Math.min(...u);}))overlaps.push([i,j]);}
- return {placements,overlaps,gates,doors:townDoors,spawn:innSpawn,added:buildingAdded,drawCalls:renderer.info.render.calls,triangles:renderer.info.render.triangles,terrainSettled:placements.every(b=>b.cornerHeightErrors.every(e=>e===0)),roadsClear:placements.every(b=>b.roadMargin>0),fencesAndGatesClear:placements.every(b=>b.fenceMargin>0&&b.gateMargin>0)};
+ const painted=[];for(const root of squareRoot.children.filter(r=>r.userData.buildingType))root.traverse(m=>{if(m.userData.painted)painted.push({type:root.userData.buildingType,texture:m.userData.painted,width:m.material.map?.image?.width||0});});
+ return {painted,placements,overlaps,gates,doors:townDoors,spawn:innSpawn,added:buildingAdded,drawCalls:renderer.info.render.calls,triangles:renderer.info.render.triangles,terrainSettled:placements.every(b=>b.cornerHeightErrors.every(e=>e===0)),roadsClear:placements.every(b=>b.roadMargin>0),fencesAndGatesClear:placements.every(b=>b.fenceMargin>0&&b.gateMargin>0)};
 }
 export function townInteriorSmoke(){
  const rows=[],errors=[];let maxGroundError=0;
