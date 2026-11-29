@@ -1517,6 +1517,16 @@ const nightMoon=new THREE.Mesh(new THREE.PlaneGeometry(26,26),new THREE.ShaderMa
 const starVertices=[];for(let i=0;i<600;i++){const u=((i*0.61803398875)%1)*Math.PI*2,y=.08+.9*((i*.754877666)%1),r=Math.sqrt(1-y*y);starVertices.push(Math.cos(u)*r*1250,y*1250,Math.sin(u)*r*1250);}
 const starGeo=new THREE.BufferGeometry();starGeo.setAttribute('position',new THREE.Float32BufferAttribute(starVertices,3));
 const nightStars=new THREE.Points(starGeo,new THREE.PointsMaterial({color:0xdbe6ff,size:1.6,sizeAttenuation:false,transparent:true,opacity:0,depthWrite:false,fog:false}));nightSky.add(nightStars);nightSky.traverse(o=>o.raycast=()=>{});
+
+// Three curtains, one shared shader; a deterministic gift on roughly one night in three.
+function nightHash(n){let x=(n+731)*1664525+1013904223;x=Math.imul(x^(x>>>16),2246822519);return (x^(x>>>13))>>>0;}
+function auroraNight(n=worldDawns){return nightHash(n)%3===0;}
+const auroraUniforms={time:{value:0},opacity:{value:0}};
+const auroraMat=new THREE.ShaderMaterial({uniforms:auroraUniforms,transparent:true,depthWrite:false,side:THREE.DoubleSide,blending:THREE.AdditiveBlending,vertexShader:'varying vec2 v;uniform float time;void main(){v=uv;vec3 p=position;p.y+=18.*sin(uv.x*13.+time*.035)+9.*sin(uv.x*29.-time*.02);gl_Position=projectionMatrix*modelViewMatrix*vec4(p,1.);}',fragmentShader:'varying vec2 v;uniform float time;uniform float opacity;void main(){float edge=sin(v.x*3.14159);float a=pow(sin(v.y*3.14159),2.)*edge*edge*(.65+.35*sin(v.x*62.+time*.04));vec3 c=mix(vec3(.25,.68,.39),vec3(.83,.68,.27),v.y);gl_FragColor=vec4(c,a*opacity*.22); }'});
+const auroraBands=new THREE.Group();nightSky.add(auroraBands);
+for(let i=0;i<3;i++){const band=new THREE.Mesh(new THREE.PlaneGeometry(950,90,48,1),auroraMat);band.position.set((i-1)*110,260+i*68,-670-i*35);band.rotation.y=(i-1)*.12;band.raycast=()=>{};auroraBands.add(band);}
+function updateAurora(night){auroraUniforms.time.value=worldDawns*1200+worldSeconds;auroraUniforms.opacity.value=auroraNight()?night:0;auroraBands.visible=!inInn&&auroraNight()&&night>.001;}
+
 const townNightLights=[];squareRoot.traverse(o=>{if(o.isPointLight)townNightLights.push(o);});
 const cycleA=new THREE.Color(),cycleB=new THREE.Color();
 function cycleBlend(a,b,t){return cycleA.setHex(a).lerp(cycleB.setHex(b),t);}
@@ -1528,6 +1538,7 @@ function applyDaylight(){
  morning.intensity=mix(4);morning.color.copy(cycleBlend(a[5],b[5],f));
  const arc=(t-300)/700*Math.PI;morning.position.set(80-500*Math.cos(arc),Math.max(12,500*Math.sin(arc)),-200);morning.target.position.set(80,0,0);
  nightSky.position.copy(camera.position);nightMoon.position.set(-400,650,-700);nightMoon.quaternion.copy(camera.quaternion);moonUniforms.phase.value=moonPhase();moonUniforms.opacity.value=night;nightMoon.material.opacity=night;nightStars.material.opacity=night*.85;nightSky.visible=!inInn&&night>.001;
+ updateAurora(night);
  chapelWindowMaterial.emissiveIntensity=.3+night*2;
  squareGlow.emissiveIntensity=.08+night*1.5;lampMat.emissiveIntensity=.06+night*1.6;
  townNightLights.forEach((o,i)=>{o.intensity=night*9;o.visible=i<2&&night>.001;});
