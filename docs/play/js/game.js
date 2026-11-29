@@ -21,7 +21,7 @@ let jumpVelocity=0,jumpAirborne=false;
 function startJump(){if(!model||inInn||playerDead||jumpAirborne)return; jumpVelocity=JUMP_SPEED;jumpAirborne=true;}
 function updateJump(dt){
  if(inInn){jumpVelocity=0;jumpAirborne=false;return;}
- const floor=terrainHeight(actor.position.x,actor.position.z);
+ const floor=playerGround(actor.position.x,actor.position.z);
  if(jumpAirborne){actor.position.y+=jumpVelocity*dt-.5*JUMP_GRAVITY*dt*dt;jumpVelocity-=JUMP_GRAVITY*dt;
   if(actor.position.y<=floor){actor.position.y=floor;jumpVelocity=0;jumpAirborne=false;}
  }else actor.position.y=floor;
@@ -240,10 +240,10 @@ const doorVeil=document.createElement('div');doorVeil.style.cssText='position:fi
 function doorFade(){worldEvents.push({type:'door',position:actor.position.toArray()});doorVeil.style.opacity='1';setTimeout(()=>doorVeil.style.opacity='0',170);}
 function outdoorMove(direction,speed,dt){
  const p=actor.position;
- const valid=(x,z)=>Math.abs(x)<890&&Math.abs(z)<890&&terrainHeight(x,z)>-.65&&!detailBlocked(x,z)&&!squareSolids.some(s=>Math.abs(x-80-s.x)<s.w/2+.25&&Math.abs(z-s.z)<s.d/2+.25);
+ const valid=(x,z)=>Math.abs(x)<890&&Math.abs(z)<890&&playerGround(x,z)>-.65&&!bridgeRailBlocked(x,z)&&!detailBlocked(x,z)&&!squareSolids.some(s=>Math.abs(x-80-s.x)<s.w/2+.25&&Math.abs(z-s.z)<s.d/2+.25);
  const x=p.x+direction.x*speed*dt;if(valid(x,p.z))p.x=x;
  const z=p.z+direction.z*speed*dt;if(valid(p.x,z))p.z=z;
- if(!jumpAirborne)p.y=terrainHeight(p.x,p.z);
+ if(!jumpAirborne)p.y=playerGround(p.x,p.z);
  for(const door of townDoors)if(Math.hypot(p.x-door.outside[0],p.z-door.outside[1])<.85){enterInterior(door.kind);break;}
 }
 function resetEnemyHome(enemy){enemy.aggro=false;enemy.state='idle';enemy.attackT=0;enemy.attackHit=false;enemy.group.position.set(enemy.home.x,terrainHeight(enemy.home.x,enemy.home.z),enemy.home.z);playGoblin('idle',enemy);}
@@ -1321,3 +1321,34 @@ innSolids.push({kind:'ruin',x:0,z:0,w:1.4,d:1.4,y:0,top:2.5});
 const chamberScorch=worldBatch(ruinRoom,new THREE.CylinderGeometry(1,1,.012,10),new THREE.MeshStandardMaterial({color:0x292924,roughness:1,transparent:true,opacity:.7}),[[-1,.012,3,1.6,1,1.1],[1,.012,1.8,1.1,1,1.6],[0,.012,-1,2,1,1.2]],'interior scorch');
 const chamberGlow=new THREE.PointLight(0xa5bca2,9,10,2);chamberGlow.position.set(0,2.8,0);ruinRoom.add(chamberGlow);
 export function chamberReport(){const r=new THREE.Raycaster(new THREE.Vector3(120,1.2,4),new THREE.Vector3(0,0,-1));return {door:townDoors[2],relic:[120,1.25,0],rayHits:r.intersectObject(relic,true).length,walls:innSolids.filter(s=>s.kind==='ruin'),enemiesInside:enemies.filter(e=>e.group.parent===ruinRoom).length};}
+
+// A finite support corridor above water, never a ford or a terrain edit.
+const bridge={x:163,z:-140,c:150/Math.hypot(150,15),s:-15/Math.hypot(150,15),half:35,width:2.6};
+function bridgePoint(u,v=0){return [bridge.x+u*bridge.c-v*bridge.s,bridge.z+u*bridge.s+v*bridge.c];}
+const bridgeEnds=[bridgePoint(-35),bridgePoint(35)];
+bridge.y=Math.max(...bridgeEnds.map(([x,z])=>terrainHeight(x,z)))+1;
+function bridgeLocal(x,z){const dx=x-bridge.x,dz=z-bridge.z;return [dx*bridge.c+dz*bridge.s,-dx*bridge.s+dz*bridge.c];}
+function bridgeHeight(u,v){const [x,z]=bridgePoint(u,v),blend=clamp01((35-Math.abs(u))/13);return terrainHeight(x,z)*(1-blend)+bridge.y*blend;}
+function playerGround(x,z){const [u,v]=bridgeLocal(x,z);return Math.abs(u)<=35&&Math.abs(v)<=1.3?bridgeHeight(u,v):terrainHeight(x,z);}
+function bridgeRailBlocked(x,z){const [u,v]=bridgeLocal(x,z);return Math.abs(u)<30&&Math.abs(v)>1.3&&Math.abs(v)<1.7;}
+const bridgeRows=[],bridgeSupports=[];
+for(let u=-34.75;u<35;u+=.5){const [x,z]=bridgePoint(u);bridgeRows.push([x,bridgeHeight(u,0)-.12,z,.49,.24,2.6,-Math.atan2(bridge.s,bridge.c)]);}
+for(let u=-30;u<=30;u+=6)for(const v of [-1.5,1.5]){const [x,z]=bridgePoint(u,v),y=bridgeHeight(u,v);bridgeSupports.push([x,(y-2)/2,z,.18,y+2,.18]);bridgeSupports.push([x,y+.5,z,.12,1,.12]);}
+for(let u=-29.5;u<30;u+=1)for(const v of [-1.5,1.5]){const [x,z]=bridgePoint(u,v);bridgeRows.push([x,bridgeHeight(u,v)+1,z,1.02,.12,.12,-Math.atan2(bridge.s,bridge.c)]);}
+worldBatch(outdoor,new THREE.BoxGeometry(1,1,1),coastWood,bridgeRows,'bridge deck and rails');
+worldBatch(outdoor,new THREE.BoxGeometry(1,1,1),coastWood,bridgeSupports,'bridge piles');
+const bankReeds=[],bankStones=[],bankSites=[];
+for(let k=1;k<riverPoints.length;k++){
+ const a=riverPoints[k-1],b=riverPoints[k],dx=b[0]-a[0],dz=b[1]-a[1],len=Math.hypot(dx,dz);
+ for(let d=8;d<len;d+=6)for(const side of [-1,1]){
+  const x=a[0]+dx*d/len-dz/len*side*28,z=a[1]+dz*d/len+dx/len*side*28,y=terrainHeight(x,z),[u,v]=bridgeLocal(x,z);
+  if(y<=-.65||y>65||riverDistance(x,z)<24||pathDistance(x,z)<8||Math.abs(u)<40&&Math.abs(v)<4||detailBlocked(x,z))continue;
+  bankSites.push([x,y,z]);
+  for(let j=0;j<7;j++){const q=j*2.4,h=.8+(j%3)*.25;bankReeds.push([x+Math.cos(q)*.4,y+h/2,z+Math.sin(q)*.4,.045,h,.045,0,Math.sin(q)*.16]);}
+  bankStones.push([x+.7,terrainHeight(x+.7,z)+.18,z,.45,.22,.35,d]);
+ }
+}
+const reedMaterial=new THREE.MeshStandardMaterial({color:0x777e50,roughness:1});
+worldBatch(outdoor,new THREE.CylinderGeometry(.6,1,1,3),reedMaterial,bankReeds,'river reeds');
+worldBatch(outdoor,new THREE.SphereGeometry(1,6,4),new THREE.MeshStandardMaterial({color:0x85877b,roughness:1}),bankStones,'bank stones');
+export function riverReport(){return {bridge,ends:bridgeEnds,reedClusters:bankSites.length,reedInstances:bankReeds.length,bankError:Math.max(...bankSites.map(([x,y,z])=>Math.abs(y-terrainHeight(x,z)))),minReedRiverDistance:Math.min(...bankSites.map(([x,y,z])=>riverDistance(x,z))),minReedRoadDistance:Math.min(...bankSites.map(([x,y,z])=>pathDistance(x,z))),waterBarrier:'unchanged outside finite raised bridge support'};}
