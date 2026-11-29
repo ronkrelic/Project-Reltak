@@ -956,6 +956,7 @@ function movementIntent(){
  return new THREE.Vector3(x,0,z).applyAxisAngle(THREE.Object3D.DEFAULT_UP,view.yaw).normalize();
 }
 function simulate(direction,running,dt){
+ if(resting)return;
  if(!model)return;
  if(playerDead)direction=new THREE.Vector3();
  const animLocked=playerDead||attack||playerStagger>0;
@@ -1009,7 +1010,7 @@ function tick(now){
  simulate(movementIntent(),keys.has('ShiftLeft')||keys.has('ShiftRight'),dt);
  for(const enemy of enemies)updateGoblin(dt,enemy);
  updateProjectiles(dt);
- worldSeconds=(worldSeconds+dt)%DAY_SECONDS;advanceDistant(dt);advanceMarsh(dt);advanceClouds(dt);advanceWildlife(dt);advanceAmbience(dt);updateView(dt);updateEnemyPlates();innCutaway(performance.now()/1000);squareAtmosphere();renderer.render(scene,camera);frame=requestAnimationFrame(tick);
+ if(!resting)worldSeconds=(worldSeconds+dt)%DAY_SECONDS;restPrompt.hidden=!canRest();advanceDistant(dt);advanceMarsh(dt);advanceClouds(dt);advanceWildlife(dt);advanceAmbience(dt);updateView(dt);updateEnemyPlates();innCutaway(performance.now()/1000);squareAtmosphere();renderer.render(scene,camera);frame=requestAnimationFrame(tick);
 }
 updateView(0);frame=requestAnimationFrame(tick);
 // Read-only diagnostics for live verification; no simulation depends on this view.
@@ -1520,3 +1521,22 @@ function applyDaylight(){
 }
 export function daylightReport(){const c=cycleState();return {seconds:c.t,hour:c.t/50,cycleSeconds:DAY_SECONDS,night:c.night,sky:scene.background.getHexString(),fog:scene.fog.color.getHexString(),fogNear:scene.fog.near,fogFar:scene.fog.far,hemisphere:worldHemisphere.intensity,directional:morning.intensity,relativeLight:(worldHemisphere.intensity+morning.intensity)/5.2,cloudAlpha:.16*cloudUniforms.daylight.value,lanternEmission:squareGlow.emissiveIntensity,lighthouseEmission:lampMat.emissiveIntensity,townPointLights:townNightLights.filter(o=>o.visible).length,newLights:0,shadows:renderer.shadowMap.enabled};}
 export function daylightSmoke(){const saved={seconds:worldSeconds,inside:inInn,kind:interiorKind},rows=[];inInn=false;for(const t of [400,600,925,1100,275,1600]){worldSeconds=t;squareAtmosphere();rows.push(daylightReport());}worldSeconds=600;const noon=environmentSamples();worldSeconds=1100;const night=environmentSamples();worldSeconds=saved.seconds;inInn=saved.inside;interiorKind=saved.kind;squareAtmosphere();return {rows,noon,night};}
+
+// Only the spawn-room bed offers rest. No menus and no camera assumptions.
+let resting=false;
+const restPrompt=document.createElement('button');restPrompt.textContent='Rest';restPrompt.hidden=true;restPrompt.style.cssText='position:fixed;bottom:22%;left:50%;transform:translateX(-50%);z-index:50;padding:8px 18px;color:#f4dec0;background:#171b20cc;border:1px solid #a89672;border-radius:3px';document.body.append(restPrompt);
+function canRest(){return !resting&&!playerDead&&inInn&&interiorKind==='inn'&&Math.hypot(actor.position.x+46.3,actor.position.z+6.5)<3.4;}
+async function restAtBed(){
+ if(!canRest())return false;resting=true;keys.clear();restPrompt.hidden=true;
+ const before={hp:playerHP,focus,seconds:worldSeconds};
+ doorVeil.style.background='#000';doorVeil.style.transition='opacity 450ms';doorVeil.style.opacity='1';
+ await new Promise(r=>setTimeout(r,500));
+ const passed=(400-worldSeconds+DAY_SECONDS)%DAY_SECONDS||DAY_SECONDS;worldSeconds=400;
+ playerHP=stats.hp;focus=2;spentCamp.clear();updateBars();refreshAbilities();
+ actor.position.set(...innSpawn);view.anchor.copy(actor.position).y+=CAMERA_HEAD_HEIGHT;jumpAirborne=false;jumpVelocity=0;squareAtmosphere();updateView(0);
+ await new Promise(r=>setTimeout(r,250));doorVeil.style.opacity='0';
+ await new Promise(r=>setTimeout(r,500));doorVeil.style.transition='opacity 160ms';doorVeil.style.background='#101c21';resting=false;
+ const report={before,after:{hp:playerHP,max:stats.hp,focus,seconds:worldSeconds,position:actor.position.toArray()},advancedSeconds:passed,fadeOpacity:doorVeil.style.opacity};console.info('REST_SMOKE',JSON.stringify(report));return report;
+}
+restPrompt.addEventListener('click',restAtBed);window.addEventListener('keydown',e=>{if(e.code==='KeyE'&&!e.repeat&&canRest()){e.preventDefault();restAtBed();}});
+export async function restSmoke(){const saved={hp:playerHP,focus,p:actor.position.clone(),inside:inInn,kind:interiorKind,seconds:worldSeconds};try{inInn=true;interiorKind='inn';actor.position.set(...innSpawn);playerHP=1;focus=0;worldSeconds=1100;return await restAtBed();}finally{playerHP=saved.hp;focus=saved.focus;actor.position.copy(saved.p);inInn=saved.inside;interiorKind=saved.kind;worldSeconds=saved.seconds;updateBars();refreshAbilities();squareAtmosphere();}}
