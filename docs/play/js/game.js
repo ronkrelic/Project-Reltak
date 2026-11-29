@@ -1078,6 +1078,7 @@ for(const [index,b] of townBuildings.entries()){
   box(x,2.05,b.d/2+.18,.09,1.15,.12,0x49372b);
   box(x,1.5,b.d/2+.18,1.3,.12,.25,0x49372b);
  }
+ if(b.type==='house'&&b.roof==='gabled'){box(0,b.h+.45,b.d/2+.08,.7,.7,.12,0x3e4545);box(0,b.h+.45,b.d/2+.16,.07,.8,.12,0x49372b);}
  if(b.type==='smithy'){box(2,b.h, -2,1.1,3,1.1,0x9d9992,'interior-stone-wall');box(-2,1,b.d/2+.22,1.5,1.6,.2,0x26292b);}
  if(b.type==='stable')for(const x of [-2.7,2.7]){box(x,1.15,b.d/2+.14,1.9,2.3,.16,0x594839);box(x,1.35,b.d/2+.25,2,.12,.14,0x2c2925);}
  if(b.type==='granary')for(const z of [-2.8,0,2.8])box(b.w/2+.08,3.5,z,.15,.45,1,0x3f352d);
@@ -1097,8 +1098,9 @@ export function townLayoutReport(){
  const all=[...legacy,...townBuildings],roads=[...roadSpecs,{id:'square-south',a:[80,12],b:[80,19]}];
  // Conservative circumcircle certificates: a pass guarantees the entire rotated footprint clears each ribbon/segment.
  const placements=all.map(b=>{const corners=buildingCorners(b),radius=Math.hypot(b.w,b.d)/2+.7;return {...b,corners,cornerHeightErrors:corners.map(([x,z])=>Math.abs((b.baseY??0)-terrainHeight(x,z))),roadMargin:Math.min(...roads.map(r=>segmentDistance(b.x,b.z,r.a,r.b)-radius-1.9)),fenceMargin:Math.min(...fenceRuns.map(f=>segmentDistance(b.x,b.z,f.a,f.b)-radius-.45))};});
+ const gates=[[45,108],[245,108],[80,160]];for(const b of placements)b.gateMargin=Math.min(...gates.map(([x,z])=>Math.hypot(b.x-x,b.z-z)-Math.hypot(b.w,b.d)/2-4));
  const overlaps=[];for(let i=0;i<all.length;i++)for(let j=i+1;j<all.length;j++){const a=all[i],b=all[j],ca=buildingCorners(a),cb=buildingCorners(b),axes=[a.rotation,b.rotation].flatMap(r=>[[Math.cos(r),-Math.sin(r)],[Math.sin(r),Math.cos(r)]]);if(axes.every(([x,z])=>{const u=ca.map(p=>p[0]*x+p[1]*z),v=cb.map(p=>p[0]*x+p[1]*z);return Math.max(...u)>Math.min(...v)&&Math.max(...v)>Math.min(...u);}))overlaps.push([i,j]);}
- return {placements,overlaps,doors:townDoors,spawn:innSpawn,added:buildingAdded,drawCalls:renderer.info.render.calls,triangles:renderer.info.render.triangles,terrainSettled:placements.every(b=>b.cornerHeightErrors.every(e=>e===0)),roadsClear:placements.every(b=>b.roadMargin>0),fencesAndGatesClear:placements.every(b=>b.fenceMargin>0)};
+ return {placements,overlaps,gates,doors:townDoors,spawn:innSpawn,added:buildingAdded,drawCalls:renderer.info.render.calls,triangles:renderer.info.render.triangles,terrainSettled:placements.every(b=>b.cornerHeightErrors.every(e=>e===0)),roadsClear:placements.every(b=>b.roadMargin>0),fencesAndGatesClear:placements.every(b=>b.fenceMargin>0&&b.gateMargin>0)};
 }
 export function townInteriorSmoke(){
  const rows=[],errors=[];let maxGroundError=0;
@@ -1107,7 +1109,7 @@ export function townInteriorSmoke(){
  inInn=true;interiorKind='inn';actor.position.set(...innSpawn);worldEvents.length=0;row('inn bedroom spawn');
  walkTo(-40,-6.5);walkTo(-40,-2);walkTo(-43.2,-2);row('second bedroom');walkTo(-40,-2);walkTo(-40,2.5);walkTo(-43.2,2.5);row('third bedroom');walkTo(-40,2.5);walkTo(-40,6.7);walkTo(-37.6,6.7);row('front desk foyer');walkTo(-40,6.7);walkTo(-40,10.6);row('inn exit fade');
  walkTo(64,-10.6);walkTo(64,-20);walkTo(80,-20);walkTo(80,-18.7);walkTo(87.5,-18.7);walkTo(87.5,-10.6);walkTo(80,-10.6);walkTo(80,-12);row('tavern entry fade');
- if(inInn&&interiorKind==='tavern'){walkTo(40,4.8);walkTo(41.5,4.8);walkTo(41.5,0);row('drinking area');walkTo(40,0);walkTo(40,-1.4);walkTo(36.5,-1.4);row('near bar');walkTo(40,-1.4);walkTo(40,1.75);walkTo(35.8,1.75);row('near hearth');walkTo(40,1.75);walkTo(40,7.7);row('tavern exit fade');}
+ if(inInn&&interiorKind==='tavern'){walkTo(40,4.8);walkTo(41.5,4.8);walkTo(41.5,0);row('drinking area');walkTo(40,0);walkTo(40,-1.4);walkTo(38.5,-1.4);walkTo(38.5,-2.3);walkTo(36.5,-2.3);row('near bar');walkTo(38.5,-2.3);walkTo(38.5,-1.4);walkTo(40,-1.4);walkTo(40,1.75);walkTo(35.8,1.75);row('near hearth');walkTo(40,1.75);walkTo(40,7.7);row('tavern exit fade');}
  const report={rows,errors,maxGroundError,doorEvents:worldEvents.filter(e=>e.type==='door').length,layout:townLayoutReport()};console.info('TOWN_SMOKE',JSON.stringify(report));return report;
 }
 
