@@ -70,10 +70,13 @@ function readRest(){try{const s=JSON.parse(localStorage.getItem(SAVE_KEY));
  !Array.isArray(s.camp)||s.camp.length||!Array.isArray(s.combat)||!s.combat.every(k=>Number.isInteger(k)&&k>=1&&k<=9))return null;
  if(s.version===1)s.survival={fires:[0,0,0]};
  if(!s.survival||!Array.isArray(s.survival.fires)||s.survival.fires.length!==3||s.survival.fires.some(v=>!Number.isFinite(v)||v<0))return null;
+ if(s.version===1)s.survival.supplies={berries:0,roots:0,mushrooms:0,fish:0};
+ if(!s.survival.supplies||['berries','roots','mushrooms','fish'].some(k=>!integer(s.survival.supplies[k],Number.MAX_SAFE_INTEGER)))return null;
  return s;
  }catch{return null;}}
 const continuedRest=new URLSearchParams(location.search).get('resume')==='1'?readRest():null;
 
+const supplies={berries:0,roots:0,mushrooms:0,fish:0};
 const fallback={name:'Wanderer',race:'Human',class:'Ranger'};
 function loadCharacter(){
  try{
@@ -1716,7 +1719,7 @@ shopPanel.style.cssText=economyStyle+'position:fixed;right:18px;top:70px;z-index
 const shopKeeper=tavernFigure(0,0,0x65715b);tavernRoot.remove(shopKeeper);outdoor.add(shopKeeper);shopKeeper.position.set(57,terrainHeight(57,8),8);shopKeeper.rotation.y=Math.PI;shopKeeper.userData.facing=Math.PI;
 function shopOpen(){const hour=cycleState().t/50;return hour>=6&&hour<18;}
 function nearShop(){return !inInn&&!playerDead&&Math.hypot(actor.position.x-57,actor.position.z-5.4)<3.3;}
-function economyHUD(){economyStatus.textContent='Gold '+gold+' · rough bead '+roughBeads+(bounty.accepted?' · '+(bounty.claimed?'Complete':bounty.kills+'/5'):'');}
+function economyHUD(){economyStatus.textContent='Gold '+gold+' · rough bead '+roughBeads+' · '+Object.entries(supplies).map(([k,v])=>k+' '+v).join(' · ')+(bounty.accepted?' · '+(bounty.claimed?'Complete':bounty.kills+'/5'):'');}
 function trade(kind){
  if(!nearShop()||!shopOpen())return false;
  if(kind==='lantern'){if(lanternOwned){log('SHOP','Already owned');return false;}if(gold<15){log('SHOP','Not enough gold');return false;}goldChange(-15,'Buy lantern');lanternOwned=true;shopPanel.querySelector('[data-trade=lantern]').disabled=true;updateCarriedLantern();return true;}
@@ -1865,10 +1868,23 @@ function toggleFire(f){if(!supplyNear(f))return false;f.until=fireLit(f)?0:survi
 const fireButton=supplyButton('Light fire',()=>{const f=fires.find(f=>supplyNear(f));if(f)toggleFire(f);});
 function fireAudio(f){if(f.audio||!ambience)return;try{const c=ambience.context,s=c.createBufferSource(),filter=c.createBiquadFilter(),g=c.createGain();s.buffer=ambience.buses.wind.source.buffer;s.loop=true;filter.type='highpass';filter.frequency.value=650;g.gain.value=0;s.connect(filter);filter.connect(g);g.connect(c.destination);s.start();f.audio={source:s,gain:g};}catch{}}
 function advanceFires(){for(let i=0;i<fires.length;i++){const f=fires[i],lit=fireLit(f),pulse=.86+.09*Math.sin(ambientClock*13+i)+.05*Math.sin(ambientClock*27+i);f.flame.visible=lit;f.flame.scale.set(pulse,.85+.25*pulse,pulse);f.flame.material.emissiveIntensity=1.1*pulse;f.light.intensity=lit&&!inInn?.65*pulse:0;f.gain=lit&&!inInn?.006*Math.max(0,1-Math.hypot(actor.position.x-f.x,actor.position.z-f.z)/22)**2*pulse:0;fireAudio(f);try{f.audio?.gain.gain.setTargetAtTime(f.gain,ambience.context.currentTime,.12);}catch{}}const f=fires.find(f=>supplyNear(f));fireButton.hidden=!f;fireButton.textContent=f&&fireLit(f)?'Extinguish fire':'Light fire';}
-function advanceSurvival(dt){advanceFires();survivalPanel.hidden=![...survivalPanel.children].some(b=>!b.hidden);}
-function saveSurvival(){return {fires:fires.map(f=>fireLit(f)?f.until:0)};}
-function restoreSurvival(s){fires.forEach((f,i)=>f.until=s?.fires?.[i]||0);advanceSurvival(0);}
+function advanceSurvival(dt){advanceFires();advanceForage();survivalPanel.hidden=![...survivalPanel.children].some(b=>!b.hidden);}
+function saveSurvival(){return {supplies:{...supplies},fires:fires.map(f=>fireLit(f)?f.until:0)};}
+function restoreSurvival(s){for(const k of Object.keys(supplies))supplies[k]=s?.supplies?.[k]||0;fires.forEach((f,i)=>f.until=s?.fires?.[i]||0);advanceSurvival(0);}
 export function survivalReport(){return {now:survivalNow(),fires:fires.map(f=>({x:f.x,z:f.z,lit:fireLit(f),until:f.until,intensity:f.light.intensity,scale:f.flame.scale.toArray(),gain:f.gain,lights:1,shadow:f.light.castShadow})),issues:[...economyIssues]};}
+
+
+
+const forageNodes=[];
+for(const [kind,ox,oz,color] of [['berries',28,78,0xa84e6f],['roots',112,118,0x889949],['mushrooms',-30,72,0xb19775]])for(let i=0;i<10;i++){const x=ox+(i%5)*9,z=oz+Math.floor(i/5)*24;forageNodes.push({kind,x,z,day:-1,color});}
+const forageBatch=new THREE.InstancedMesh(new THREE.DodecahedronGeometry(1,0),new THREE.MeshStandardMaterial({roughness:1}),forageNodes.length*2);survivalRoot.add(forageBatch);forageBatch.raycast=()=>{};
+function poseForage(){forageNodes.forEach((n,i)=>{const active=n.day!==worldDawns;for(let p=0;p<2;p++){survivalPose.position.set(n.x,terrainHeight(n.x,n.z)+(p?.55:.2),n.z);survivalPose.rotation.set(0,0,0);survivalPose.scale.set(active?(n.kind==='roots'?.12:p?.35:.15):0,active?(p?.16:.35):0,active?.25:0);survivalPose.updateMatrix();forageBatch.setMatrixAt(i*2+p,survivalPose.matrix);forageBatch.setColorAt(i*2+p,new THREE.Color(p?n.color:0x526443));}});forageBatch.instanceMatrix.needsUpdate=true;}
+function gather(n){if(!supplyNear(n)||n.day===worldDawns)return false;n.day=worldDawns;supplies[n.kind]++;poseForage();economyHUD();log('GATHER',n.kind+' +1');return true;}
+const gatherButton=supplyButton('Gather',()=>{const n=forageNodes.find(n=>n.day!==worldDawns&&supplyNear(n));if(n)gather(n);});
+function eatRaw(kind){if(playerDead||resting||supplies[kind]<1)return false;supplies[kind]--;playerHP=Math.min(stats.hp,playerHP+1);updateBars();economyHUD();log('EAT',kind+' · HP +1');return true;}
+const rawButtons=Object.keys(supplies).map(k=>({kind:k,button:supplyButton('Eat '+k+' · HP +1',()=>eatRaw(k))}));
+let forageDay=-1;
+function advanceForage(){if(forageDay!==worldDawns){forageDay=worldDawns;poseForage();}const n=forageNodes.find(n=>n.day!==worldDawns&&supplyNear(n));gatherButton.hidden=!n;gatherButton.textContent=n?'Gather '+n.kind:'Gather';for(const r of rawButtons)r.button.hidden=inInn||playerDead||resting||supplies[r.kind]<1;}
 
 if(continuedRest)restoreRest(continuedRest);
 export function persistenceReport(){return {key:SAVE_KEY,valid:!!readRest(),state:restState(),issues:[...economyIssues]};}
