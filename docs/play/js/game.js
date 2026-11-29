@@ -1010,7 +1010,7 @@ function tick(now){
  simulate(movementIntent(),keys.has('ShiftLeft')||keys.has('ShiftRight'),dt);
  for(const enemy of enemies)updateGoblin(dt,enemy);
  updateProjectiles(dt);
- if(!resting)worldSeconds=(worldSeconds+clockDelta)%DAY_SECONDS;restPrompt.hidden=!canRest();advanceDistant(dt);advanceMarsh(dt);advanceClouds(dt);advanceWildlife(dt);advanceAmbience(dt);advanceCompany(dt);advanceRumors(dt);advanceHammer(dt);advanceTownSounds(dt);updateView(dt);updateEnemyPlates();innCutaway(performance.now()/1000);squareAtmosphere();renderer.render(scene,camera);frame=requestAnimationFrame(tick);
+ if(!resting)worldSeconds=(worldSeconds+clockDelta)%DAY_SECONDS;restPrompt.hidden=!canRest();advanceDistant(dt);advanceMarsh(dt);advanceClouds(dt);advanceWildlife(dt);advanceAmbience(dt);advanceCompany(dt);advanceEconomy(dt);advanceRumors(dt);advanceHammer(dt);advanceTownSounds(dt);updateView(dt);updateEnemyPlates();innCutaway(performance.now()/1000);squareAtmosphere();renderer.render(scene,camera);frame=requestAnimationFrame(tick);
 }
 updateView(0);frame=requestAnimationFrame(tick);
 // Read-only diagnostics for live verification; no simulation depends on this view.
@@ -1142,7 +1142,7 @@ for(const [index,b] of townBuildings.entries()){
  b.materials=['exterior-plaster-timber','roof-shingles','interior-stone-wall'];
  const tint=[0xd0c1ad,0xbeb5a7,0xb9ad98,0xc5b99f][index%4];
  const box=(x,y,z,w,h,d,color,paint=null)=>{const geo=new THREE.BoxGeometry(w,h,d),m=new THREE.Mesh(geo,paint?exteriorSurface(geo,color,paint):new THREE.MeshStandardMaterial({color,roughness:.95}));m.position.set(x,y,z);m.castShadow=true;m.receiveShadow=true;if(paint)m.userData.painted=paint;root.add(m);return m;};
- box(0,b.h/2,0,b.w,b.h,b.d,tint,'exterior-plaster-timber');
+ if(b.type==='shop'){box(-3.9,b.h/2,0,.2,b.h,8,tint,'exterior-plaster-timber');box(3.9,b.h/2,0,.2,b.h,8,tint,'exterior-plaster-timber');box(0,b.h/2,-3.9,8,b.h,.2,tint,'exterior-plaster-timber');box(0,.65,.1,6,1.3,.7,0x65513c);}else box(0,b.h/2,0,b.w,b.h,b.d,tint,'exterior-plaster-timber');
  if(b.stone)box(0,b.stone/2,0,b.w+.08,b.stone,b.d+.08,0xb2aea5,'interior-stone-wall');
  for(const z of [-b.d/2-.06,b.d/2+.06]){
   for(const x of [-b.w/2+.12,0,b.w/2-.12])box(x,b.h/2,z,.17,b.h,.15,0x49372b);
@@ -1160,7 +1160,7 @@ for(const [index,b] of townBuildings.entries()){
   }
  }
  // One closed door per exterior; the inn uses the fade trigger on its threshold.
- box(0,1.1,b.d/2+.12,1.5,2.2,.2,0x49372b);
+ if(b.type!=='shop')box(0,1.1,b.d/2+.12,1.5,2.2,.2,0x49372b);
  box(0,.04,b.d/2+.55,2.7,.08,1.1,0xa5a098,'interior-stone-wall');
  for(const x of [-b.w*.31,b.w*.31]){
   box(x,2.05,b.d/2+.09,1.1,1.05,.12,0x3e4545);
@@ -1174,6 +1174,7 @@ for(const [index,b] of townBuildings.entries()){
  if(b.type==='shop'){const awning=box(0,2.7,b.d/2+.7,5,.15,1.4,0x7b795b);awning.rotation.x=.12;}
  if(b.type==='chapel'){for(const x of [-b.w/2,b.w/2])for(const z of [-3,3])box(x,1.5,z,.6,3,.8,0xa5a098,'interior-stone-wall');box(0,b.h+1.1,-2,1.2,1.8,1.2,0x8e887d,'interior-stone-wall');}
  const corners=buildingCorners(b),xs=corners.map(p=>p[0]),zs=corners.map(p=>p[1]);
+ if(b.type==='shop'){squareSolids.push({x:57-80-3.9,z:7,w:.3,d:8},{x:57-80+3.9,z:7,w:.3,d:8},{x:57-80,z:10.9,w:8,d:.3},{x:57-80,z:6.9,w:6,d:.9});continue;}
  squareSolids.push({x:(Math.min(...xs)+Math.max(...xs))/2-80,z:(Math.min(...zs)+Math.max(...zs))/2,w:Math.max(...xs)-Math.min(...xs)+.2,d:Math.max(...zs)-Math.min(...zs)+.2});
 }
 for(const [x,z] of [[64,-20],[94,-28],[108,-9],[106,10],[49,-8],[70,-27],[90,-29],[109,-38]]){
@@ -1616,3 +1617,30 @@ export function townLifeSmoke(){
  out.audio=ambientReport();out.nullTone=townTone(null,330,.1,1);out.terrain=terrainPlacementReport();return out;
  }finally{actor.position.copy(saved.p);inInn=saved.inside;interiorKind=saved.kind;worldSeconds=saved.time;bellPrevious=null;rumorLife=0;rumorText.textContent='';rumorVisit.clear();squareAtmosphere();}
 }
+
+// Session economy: purchases are consumed at the counter; no persistence yet.
+let gold=0, roughBeads=0;
+const economyLedger=[];
+function goldChange(amount,reason){const before=gold;gold+=amount;const entry={reason,before,change:amount,after:gold};economyLedger.push(entry);log('GOLD',reason+': '+before+' '+(amount<0?'-':'+')+' '+Math.abs(amount)+' = '+gold);economyHUD();return entry;}
+const economyStatus=document.createElement('div');economyStatus.setAttribute('aria-live','polite');economyStatus.style.cssText='position:fixed;right:18px;top:18px;z-index:45;color:var(--ui-text,#eadcc0);background:var(--ui-panel-mid,#171b20dd);border:1px solid var(--ui-accent,#a89672);padding:8px 12px;font-size:13px';document.body.append(economyStatus);
+const economyPrompt=document.createElement('button'),shopPanel=document.createElement('section');
+const economyStyle='color:var(--ui-text,#eadcc0);background:var(--ui-panel-mid,#171b20ee);border:1px solid var(--ui-accent,#a89672);padding:8px 14px;border-radius:3px;';
+economyPrompt.style.cssText=economyStyle+'position:fixed;bottom:27%;left:50%;transform:translateX(-50%);z-index:50';economyPrompt.hidden=true;document.body.append(economyPrompt);
+shopPanel.style.cssText=economyStyle+'position:fixed;right:18px;top:70px;z-index:60;display:none';shopPanel.setAttribute('aria-label','Shop');shopPanel.innerHTML='<div>Buy</div><button data-trade="remedy">remedy · 10</button> <button data-trade="tonic">tonic · 8</button><div>Sell</div><button data-trade="bead">rough bead · 3</button> <button data-trade="close">Close</button>';for(const b of shopPanel.querySelectorAll('button'))b.style.cssText=economyStyle;document.body.append(shopPanel);
+const shopKeeper=tavernFigure(0,0,0x65715b);tavernRoot.remove(shopKeeper);outdoor.add(shopKeeper);shopKeeper.position.set(57,terrainHeight(57,8),8);shopKeeper.rotation.y=Math.PI;
+function shopOpen(){const hour=cycleState().t/50;return hour>=6&&hour<18;}
+function nearShop(){return !inInn&&!playerDead&&Math.hypot(actor.position.x-57,actor.position.z-5.4)<3.3;}
+function economyHUD(){economyStatus.textContent='Gold '+gold+' · rough bead '+roughBeads;}
+function trade(kind){
+ if(!nearShop()||!shopOpen())return false;
+ if(kind==='bead'){if(roughBeads<1){log('SHOP','No rough bead');return false;}roughBeads--;goldChange(3,'Sell rough bead');return true;}
+ const price=kind==='remedy'?10:kind==='tonic'?8:0;if(!price)return false;
+ if(gold<price){log('SHOP','Not enough gold');return false;}
+ if(kind==='remedy'&&playerHP>=stats.hp||kind==='tonic'&&focus>=2){log('SHOP','Full');return false;}
+ const hp=playerHP,fp=focus;goldChange(-price,'Buy '+kind);if(kind==='remedy')playerHP=Math.min(stats.hp,playerHP+30);else focus=Math.min(2,focus+1);updateBars();refreshAbilities();log('SHOP',kind+': HP '+hp+' -> '+playerHP+'; Focus '+fp+' -> '+focus);return true;
+}
+shopPanel.addEventListener('click',e=>{const kind=e.target.dataset.trade;if(kind==='close')shopPanel.style.display='none';else if(kind)trade(kind);});
+function economyInteract(){if(nearShop()){if(!shopOpen()){log('SHOP','Closed · 06:00–18:00');return;}keys.clear();if(document.pointerLockElement)document.exitPointerLock();shopPanel.style.display=shopPanel.style.display==='none'?'block':'none';}}
+economyPrompt.addEventListener('click',economyInteract);window.addEventListener('keydown',e=>{if(e.code==='KeyE'&&!e.repeat&&nearShop()){e.preventDefault();economyInteract();}});
+function advanceEconomy(dt){shopKeeper.visible=!inInn&&shopOpen();if(!nearShop()||!shopOpen())shopPanel.style.display='none';economyPrompt.hidden=!nearShop();economyPrompt.textContent=shopOpen()?'Shop':'Closed · 06:00–18:00';economyHUD();}
+economyHUD();
