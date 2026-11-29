@@ -55,6 +55,23 @@ const PROJECTILE_CONNECT_RADIUS=0.4, PROJECTILE_MISS_OFFSET=2.6, PROJECTILE_GRAV
 const settings=loadSettings();
 applyTheme(settings.theme);
 document.documentElement.dataset.reduceMotion=String(settings.reduceMotion);
+
+// One rested life; unavailable storage deliberately leaves the session untouched.
+const SAVE_KEY='reltak.rest',SAVE_VERSION=1;
+function readRest(){try{const s=JSON.parse(localStorage.getItem(SAVE_KEY));
+ const integer=(v,max)=>Number.isSafeInteger(v)&&v>=0&&v<=max;
+ if(!s||s.version!==SAVE_VERSION||!integer(s.day,1000000)||s.moon!==(5+s.day)%8||s.seconds!==400||
+ !Array.isArray(s.position)||s.position.length!==3||s.position.some((v,i)=>v!==[-43.2,0,-6.5][i])||
+ !Number.isFinite(s.hp)||s.hp<=0||s.focus!==2||!integer(s.gold,Number.MAX_SAFE_INTEGER)||!integer(s.beads,Number.MAX_SAFE_INTEGER)||
+ typeof s.lantern?.owned!=='boolean'||typeof s.lantern?.raised!=='boolean'||s.lantern.raised&&!s.lantern.owned||
+ typeof s.bounty?.accepted!=='boolean'||typeof s.bounty?.claimed!=='boolean'||!integer(s.bounty.kills,5)||
+ (!s.bounty.accepted&&(s.bounty.kills!==0||s.bounty.claimed))||(s.bounty.claimed&&s.bounty.kills!==5)||
+ !['Warrior','Ranger','Mage'].includes(s.character?.class)||!['Human','Elf','Orc'].includes(s.character?.race)||
+ !Array.isArray(s.camp)||s.camp.length||!Array.isArray(s.combat)||!s.combat.every(k=>Number.isInteger(k)&&k>=1&&k<=9))return null;
+ return s;
+ }catch{return null;}}
+const continuedRest=new URLSearchParams(location.search).get('resume')==='1'?readRest():null;
+
 const fallback={name:'Wanderer',race:'Human',class:'Ranger'};
 function loadCharacter(){
  try{
@@ -64,7 +81,7 @@ function loadCharacter(){
    class:['Warrior','Ranger','Mage'].includes(c?.class)?c.class:fallback.class};
  }catch{return {...fallback};}
 }
-const character=loadCharacter();
+const character=continuedRest?{...continuedRest.character}:loadCharacter();
 const stats=CREATURES[character.class],goblinData=CREATURES.Goblin;
 log('SESSION',character.name+' the '+character.race+' '+character.class+' wakes in the inn.');
 const intro=document.getElementById('intro');
@@ -1599,6 +1616,7 @@ async function restAtBed(){
  const passed=(400-worldSeconds+DAY_SECONDS)%DAY_SECONDS||DAY_SECONDS;advanceWorldTime(passed);worldSeconds=400;
  playerHP=stats.hp;focus=2;spentCamp.clear();updateBars();refreshAbilities();
  actor.position.set(...innSpawn);view.anchor.copy(actor.position).y+=CAMERA_HEAD_HEIGHT;jumpAirborne=false;jumpVelocity=0;squareAtmosphere();updateView(0);
+ writeRest();
  await new Promise(r=>setTimeout(r,250));doorVeil.style.opacity='0';
  await new Promise(r=>setTimeout(r,500));doorVeil.style.transition='opacity 160ms';doorVeil.style.background='#101c21';resting=false;
  const report={before,after:{hp:playerHP,max:stats.hp,focus,seconds:worldSeconds,position:actor.position.toArray()},advancedSeconds:passed,fadeOpacity:doorVeil.style.opacity};console.info('REST_SMOKE',JSON.stringify(report));return report;
@@ -1819,4 +1837,17 @@ export function nightVisibilitySmoke(){
  for(const [label,target] of [['north aurora',new THREE.Vector3(0,330,-700)],['active streak',meteorStart]]){camera.lookAt(target.clone().add(camera.position));squareAtmosphere();renderer.render(scene,camera);const calls=renderer.info.render.calls;const objects=[auroraBands,meteor,fireflies],vis=objects.map(o=>o.visible),counts=[];for(const o of objects){o.visible=false;renderer.render(scene,camera);counts.push(calls-renderer.info.render.calls);o.visible=vis[objects.indexOf(o)];}out.render.push({label,calls,auroraDraws:counts[0],streakDraws:counts[1],fireflyDraws:counts[2]});}
  out.lifetime=meteorAge;advanceMeteors(.86);out.expired=!meteor.visible;out.consoleIssues=[...economyIssues];return out;
  }finally{worldSeconds=saved.seconds;worldDawns=saved.dawns;inInn=saved.inside;interiorKind=saved.kind;actor.position.copy(saved.p);camera.position.copy(saved.cp);camera.quaternion.copy(saved.cq);meteorWait=saved.wait;meteorAge=saved.age;squareAtmosphere();}
+}
+
+// Commit only after the dawn and restorative state have completed, under the fade.
+function restState(){return {version:SAVE_VERSION,day:worldDawns,moon:moonPhase(),seconds:worldSeconds,position:actor.position.toArray(),hp:playerHP,focus,gold,beads:roughBeads,lantern:{owned:lanternOwned,raised:lanternRaised},bounty:{...bounty},character:{...character},camp:[...spentCamp],combat:[...spentCombat]};}
+function writeRest(){try{localStorage.setItem(SAVE_KEY,JSON.stringify(restState()));return true;}catch{return false;}}
+function restoreRest(s){worldDawns=s.day;worldSeconds=s.seconds;playerHP=Math.min(stats.hp,s.hp);focus=s.focus;gold=s.gold;roughBeads=s.beads;lanternOwned=s.lantern.owned;lanternRaised=s.lantern.raised;Object.assign(bounty,s.bounty);spentCamp.clear();spentCombat.clear();for(const k of s.combat)if(kit.some(a=>a.key===k))spentCombat.add(k);inInn=true;interiorKind='inn';actor.position.set(...innSpawn);view.anchor.copy(actor.position).y+=CAMERA_HEAD_HEIGHT;shopPanel.querySelector('[data-trade=lantern]').disabled=lanternOwned;updateBars();refreshAbilities();economyHUD();updateCarriedLantern();squareAtmosphere();updateView(0);}
+if(continuedRest)restoreRest(continuedRest);
+export function persistenceReport(){return {key:SAVE_KEY,valid:!!readRest(),state:restState(),issues:[...economyIssues]};}
+export async function persistenceSmoke(stage='earn'){
+ inInn=false;interiorKind='inn';worldSeconds=400;playerDead=false;
+ if(stage==='earn'){actor.position.set(83,terrainHeight(83,8),8);boardAction();let count=0;while(gold<18||roughBeads<1||bounty.kills<3){const e=enemies[0];if(!e.alive)updateGoblin(RESPAWN_SECONDS+.01,e);actor.position.copy(e.group.position);const accepted=bounty.accepted;if(bounty.kills>=3)bounty.accepted=false;damageGoblin(e.hp,false,e);bounty.accepted=accepted;advanceLoot(0);if(++count>100)throw Error('Loot diagnostic exhausted');}actor.position.set(57,playerGround(57,5.4),5.4);trade('lantern');toggleLantern();}
+ if(stage==='claim'){while(bounty.kills<5){const e=enemies[0];if(!e.alive)updateGoblin(RESPAWN_SECONDS+.01,e);damageGoblin(e.hp,false,e);}actor.position.set(83,terrainHeight(83,8),8);const before=gold;const first=boardAction(),again=boardAction();console.info('CLAIM_CHECK',JSON.stringify({before,after:gold,first,again}));}
+ inInn=true;interiorKind='inn';actor.position.set(...innSpawn);worldSeconds=1100;await restAtBed();return persistenceReport();
 }
