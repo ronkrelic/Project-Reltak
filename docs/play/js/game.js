@@ -1879,17 +1879,17 @@ function advanceFarm(dt){let n=0;const hour=worldSeconds/50,night=hour<6||hour>=
 advanceFarm(0);
 
 // Public company uses hand-laid outdoor waypoints, never the player's door transition.
-const routinePeople=[innkeeper,...patrons].map((g,i)=>({g,home:g.position.clone(),outside:false,leg:0,returning:false,start:i?7:11,end:i?17:13,route:i?[[80,-10],[80,0],[80,11],[80,17],[80+(i-2)*4,17],[80+(i-2)*4,30]]:[[80,-10],[80,0],[80,-10],[96,-10],[98,-16]]}));
+const routinePeople=[innkeeper,...patrons].map((g,i)=>({g,home:g.position.clone(),pose:g.children.map(c=>({p:c.position.clone(),s:c.scale.clone()})),outside:false,leg:0,returning:false,start:i?7:11,end:i?17:13,route:i?[[80,-10],[80,0],[80,11],[80,17],[80+(i-2)*4,17],[80+(i-2)*4,30]]:[[80,-10],[80,0],[80,-10],[96,-10],[98,-16]]}));
 function routineMove(g,target,dt,speed=.65){const p=g.position,dx=target[0]-p.x,dz=target[1]-p.z,d=Math.hypot(dx,dz);if(d>.04){const step=Math.min(d,speed*dt),x=p.x+dx/d*step,z=p.z+dz/d*step;
  const blocked=squareSolids.some(b=>Math.abs(x-80-b.x)<b.w/2+.25&&Math.abs(z-b.z)<b.d/2+.25);
  if(blocked)return false;p.x=x;p.z=z;g.userData.facing=Math.atan2(dx,dz);p.y=terrainHeight(x,z);}return d<.1;}
 function advanceRoutines(dt){const h=worldSeconds/50;
  for(const r of routinePeople){const wants=h>=r.start&&h<r.end;
- if(wants&&!r.outside){tavernRoot.remove(r.g);outdoor.add(r.g);r.g.position.set(r.route[0][0],terrainHeight(...r.route[0]),r.route[0][1]);r.outside=true;r.leg=1;r.returning=false;}
+ if(wants&&!r.outside){tavernRoot.remove(r.g);outdoor.add(r.g);r.g.position.set(r.route[0][0],terrainHeight(...r.route[0]),r.route[0][1]);r.outside=true;r.leg=1;r.returning=false;if(r.g!==innkeeper&&r.g!==patrons[3]){r.g.children[0].position.y=1.02;r.g.children[1].position.y=1.56;for(let j=2;j<6;j++){r.g.children[j].position.y=j%2===0?1.04:.35;if(j%2){r.g.children[j].position.z=0;r.g.children[j].scale.y=.65/.38;}}}}
  if(!r.outside)continue;
  if(!wants&&!r.returning){r.returning=true;r.leg=Math.min(r.leg,r.route.length-1);}
  if(routineMove(r.g,r.route[r.leg],dt)){
- if(r.returning){if(r.leg>0)r.leg--;else{outdoor.remove(r.g);tavernRoot.add(r.g);r.g.position.copy(r.home);r.outside=false;r.g.userData.facing=0;}}
+ if(r.returning){if(r.leg>0)r.leg--;else{outdoor.remove(r.g);tavernRoot.add(r.g);r.g.position.copy(r.home);r.g.children.forEach((c,i)=>{c.position.copy(r.pose[i].p);c.scale.copy(r.pose[i].s);});r.outside=false;r.g.userData.facing=0;}}
  else if(r.leg<r.route.length-1)r.leg++;
  else if(r.g!==innkeeper&&Math.floor(worldSeconds/35)%2===0){r.leg=r.route.length-2;}
  }
@@ -1949,3 +1949,6 @@ export function livingTownSmoke(){
  out.terrain=terrainPlacementReport();out.shadows=renderer.shadowMap.enabled;out.issues=[...economyIssues];console.info('LIVING_TOWN_SMOKE',JSON.stringify(out));return out;
  }finally{worldSeconds=saved.time;worldDawns=saved.day;actor.position.copy(saved.p);inInn=saved.inside;interiorKind=saved.kind;view.yaw=saved.yaw;view.pitch=saved.pitch;view.distance=saved.dist;view.targetDistance=saved.target;rumorVisit.clear();rumorLife=0;rumorText.textContent='';squareAtmosphere();}
 }
+
+// Start the optional shop commute at its existing counter, including after Continue.
+shopKeeper.userData.commutingOpen=true;shopKeeper.userData.leg=0;
