@@ -1262,3 +1262,43 @@ export function gameplaySmoke(){
  const spawns=enemies.map(e=>({...e.home,height:terrainHeight(e.home.x,e.home.z),distance:townDistance(e.home.x,e.home.z),roadDistance:pathDistance(e.home.x,e.home.z)}));
  const report={ready:true,jump,firstAggroDistance:first,minEnemyRadius,safeAggro,respawns,spawns,road,rows,acceleratedRespawnSeconds:RESPAWN_SECONDS};console.info('GAMEPLAY_SMOKE',JSON.stringify(report));return report;
 }
+
+// Coastal primitives are non-interactive scenery; no water-barrier exceptions.
+const coastRoot=new THREE.Group();outdoor.add(coastRoot);
+const worldBuild={anchors:[],batches:[],boats:[],pier:{walkable:false,bounds:[550,594,26,30],deckY:1.1},lighthouse:[535,0,-18]};
+function worldBatch(root,geometry,material,rows,tag){
+ const mesh=new THREE.InstancedMesh(geometry,material,rows.length),o=new THREE.Object3D();
+ rows.forEach((r,i)=>{o.position.set(r[0],r[1],r[2]);o.scale.set(r[3],r[4],r[5]);o.rotation.set(0,r[6]||0,r[7]||0);o.updateMatrix();mesh.setMatrixAt(i,o.matrix);});
+ mesh.raycast=()=>{};mesh.castShadow=false;root.add(mesh);worldBuild.batches.push({tag,instances:rows.length});return mesh;
+}
+const coastWood=new THREE.MeshStandardMaterial({color:0x655443,roughness:1});
+const coastStone=innSurface(new THREE.BoxGeometry(1,1,1),0x69616a);
+const coastRope=new THREE.MeshStandardMaterial({color:0x9b9070,roughness:1});
+const shoreBoxes=[],shorePosts=[],shoreStone=[];
+function shoreAnchor(x,z){const y=terrainHeight(x,z);worldBuild.anchors.push([x,y,z]);return y;}
+for(let x=550;x<=593;x+=1.4)shoreBoxes.push([x,1,zCoast(),1.3,.2,4]);
+function zCoast(){return 28;}
+for(let x=550;x<=592;x+=7)for(const z of [26.4,29.6]){const h=shoreAnchor(x,z),bottom=Math.min(h,-2);shorePosts.push([x,(1.7+bottom)/2,z,.28,1.7-bottom,.28]);}
+const ly=shoreAnchor(535,-18);worldBuild.lighthouse[1]=ly;
+shoreStone.push([535,ly+.35,-18,8,.7,8]);
+worldBatch(coastRoot,new THREE.CylinderGeometry(2.1,3.5,23,12),coastStone,[[535,ly+12.2,-18,1,1,1]],'tower');
+const lampMat=new THREE.MeshStandardMaterial({color:0xffd399,emissive:0xffad52,emissiveIntensity:.55,roughness:.5});
+worldBatch(coastRoot,new THREE.CylinderGeometry(2.15,2.15,2.5,12),lampMat,[[535,ly+24.7,-18,1,1,1]],'lamp room');
+worldBatch(coastRoot,new THREE.ConeGeometry(3.4,2.4,12),coastWood,[[535,ly+27.15,-18,1,1,1]],'cap');
+for(let i=0;i<8;i++){const a=i*Math.PI/4;shorePosts.push([535+2.25*Math.cos(a),ly+24.8,-18+2.25*Math.sin(a),.18,3,.18]);}
+for(let i=0;i<3;i++){
+ const x=568+i*9,z=35+i%2*3;worldBuild.boats.push([x,-.35,z]);
+ worldBatch(coastRoot,new THREE.SphereGeometry(1,8,4,0,Math.PI*2,0,Math.PI/2),coastWood,[[x,-.25,z,3.6,-1.15,1.35]],'hull');
+ shoreBoxes.push([x,-.18,z,5.7,.15,1.9],[x,.9,z,3.4,.25,.28]);shorePosts.push([x,2,z,.14,4.8,.14]);
+ worldBatch(coastRoot,new THREE.CylinderGeometry(.18,.18,3.5,6),coastRope,[[x,3.5,z,1,1,1,0,Math.PI/2]],'furled sail');
+}
+for(const [x,z] of [[543,35],[545,35],[542,38]]){const y=shoreAnchor(x,z);shoreBoxes.push([x,y+.55,z,1.05,1.1,1]);}
+for(const [x,z] of [[540,32],[541.5,32]]){const y=shoreAnchor(x,z);worldBatch(coastRoot,new THREE.CylinderGeometry(.55,.5,1.2,8),coastWood,[[x,y+.6,z,1,1,1]],'barrel');}
+const wy=shoreAnchor(546,39);shorePosts.push([546,wy+1.5,39,.4,3,.4]);shoreBoxes.push([546,wy+2.8,39,3,.3,.3]);
+worldBatch(coastRoot,new THREE.TorusGeometry(.55,.11,4,12),coastRope,[[544,shoreAnchor(544,38)+.13,38,1,1,1,0,Math.PI/2]],'rope coil');
+const net=[];for(let i=0;i<7;i++){net.push([542+i*.35,wy+1.2,40,.035,2.4,.035]);net.push([543.05,wy+i*.35,40,2.2,.035,.035]);}
+worldBatch(coastRoot,new THREE.BoxGeometry(1,1,1),coastRope,net,'net');
+worldBatch(coastRoot,new THREE.BoxGeometry(1,1,1),coastWood,shoreBoxes,'shore timber');
+worldBatch(coastRoot,new THREE.BoxGeometry(1,1,1),coastWood,shorePosts,'posts');
+worldBatch(coastRoot,new THREE.BoxGeometry(1,1,1),coastStone,shoreStone,'foundation');
+export function coastReport(){return {...worldBuild,anchorHeightError:Math.max(...worldBuild.anchors.map(([x,y,z])=>Math.abs(y-terrainHeight(x,z)))),roadArrivalClear:shoreBoxes.concat(shorePosts,shoreStone).every(r=>r[0]+r[3]/2<540||Math.abs(r[2]-20)>r[5]/2+2),shadows:renderer.shadowMap.enabled,drawCalls:renderer.info.render.calls};}
