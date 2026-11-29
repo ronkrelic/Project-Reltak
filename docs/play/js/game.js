@@ -1540,3 +1540,16 @@ async function restAtBed(){
 }
 restPrompt.addEventListener('click',restAtBed);window.addEventListener('keydown',e=>{if(e.code==='KeyE'&&!e.repeat&&canRest()){e.preventDefault();restAtBed();}});
 export async function restSmoke(){const saved={hp:playerHP,focus,p:actor.position.clone(),inside:inInn,kind:interiorKind,seconds:worldSeconds};try{inInn=true;interiorKind='inn';actor.position.set(...innSpawn);playerHP=1;focus=0;worldSeconds=1100;return await restAtBed();}finally{playerHP=saved.hp;focus=saved.focus;actor.position.copy(saved.p);inInn=saved.inside;interiorKind=saved.kind;worldSeconds=saved.seconds;updateBars();refreshAbilities();squareAtmosphere();}}
+
+// Reproducible accelerated diagnostics; restores the clock and player on exit.
+export function cycleRegressionSmoke(){
+ const saved={seconds:worldSeconds,inside:inInn,kind:interiorKind,p:actor.position.clone()},phases=[],dragons=[];
+ try{
+ inInn=false;worldSeconds=0;
+ for(let i=0;i<=2400;i++){worldSeconds=i*.5;squareAtmosphere();if([0,500,550,600,800,1200,1700,1850,1950,2100,2200,2400].includes(i))phases.push(daylightReport());}
+ for(const [label,t] of [['day',600],['night',1100]]){worldSeconds=t;squareAtmosphere();dragons.push({label,...distantSmoke()});}
+ worldSeconds=1100;inInn=false;squareAtmosphere();const readability={...daylightReport(),surface:environmentSurfaceSmoke(),moonOpacity:nightMoon.material.opacity,starsOpacity:nightStars.material.opacity,moonObjects:1,starObjects:1};
+ const interiors=[];for(const kind of ['inn','tavern','ruin']){inInn=true;interiorKind=kind;squareAtmosphere();interiors.push({kind,hemisphere:worldHemisphere.intensity,roomDirectional:moonlight.intensity,roomDirectionalVisible:moonlight.visible});}
+ const report={phases,dragons,readability,interiors,performance:daylightSmoke()};console.info('CYCLE_REGRESSION_SMOKE',JSON.stringify(report));return report;
+ }finally{worldSeconds=saved.seconds;inInn=saved.inside;interiorKind=saved.kind;actor.position.copy(saved.p);squareAtmosphere();}
+}
