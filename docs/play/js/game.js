@@ -10,7 +10,7 @@ import {initCapture,log as coreLog,downloadLog} from './log.js';
 import {HUD} from './hud.js';
 
 initCapture();
-const economyDiagnostic=new URLSearchParams(location.search).get('smoke')==='economy',economyIssues=[];
+const economyDiagnostic=['economy','night'].includes(new URLSearchParams(location.search).get('smoke')),economyIssues=[];
 if(economyDiagnostic){
  if(new URLSearchParams(location.search).has('silent')){window.AudioContext=undefined;window.webkitAudioContext=undefined;}
  for(const level of ['warn','error']){const original=console[level].bind(console);console[level]=(...args)=>{economyIssues.push({level,message:args.map(String).join(' ')});original(...args);};}
@@ -1549,6 +1549,23 @@ const fireflyUniforms={time:{value:0},opacity:{value:0}};
 const fireflies=new THREE.Points(fireflyGeo,new THREE.ShaderMaterial({uniforms:fireflyUniforms,transparent:true,depthWrite:false,blending:THREE.AdditiveBlending,vertexShader:'attribute float seed;uniform float time;varying float pulse;void main(){vec3 p=position;p+=vec3(sin(time*.31+seed)*.65,sin(time*.43+seed)*.32,cos(time*.27+seed)*.65);pulse=pow(.5+.5*sin(time*.7+seed),2.);vec4 mv=modelViewMatrix*vec4(p,1.);gl_PointSize=clamp(85./max(1.,-mv.z),1.,6.);gl_Position=projectionMatrix*mv;}',fragmentShader:'uniform float opacity;varying float pulse;void main(){float d=length(gl_PointCoord-.5)*2.;if(d>1.)discard;gl_FragColor=vec4(1.,.7,.23,(1.-d)*(1.-d)*pulse*opacity); }'}));outdoor.add(fireflies);fireflies.raycast=()=>{};
 function updateFireflies(night){fireflies.visible=!inInn&&night>.8;fireflyUniforms.opacity.value=smooth((night-.8)/.2);fireflyUniforms.time.value=worldDawns*1200+worldSeconds;}
 
+
+let lanternOwned=false,lanternRaised=false;
+const carriedLantern=new THREE.Group();actor.add(carriedLantern);
+const lanternGlass=new THREE.Mesh(new THREE.SphereGeometry(.105,8,6),new THREE.MeshBasicMaterial({color:0xffbb61}));lanternGlass.scale.set(1,1.35,1);carriedLantern.add(lanternGlass);
+const lanternFrame=new THREE.InstancedMesh(new THREE.BoxGeometry(1,1,1),new THREE.MeshStandardMaterial({color:0x685337,roughness:.8}),6),lanternMatrix=new THREE.Object3D();
+for(let i=0;i<6;i++){if(i<4){const a=i*Math.PI/2;lanternMatrix.position.set(Math.cos(a)*.11,0,Math.sin(a)*.11);lanternMatrix.scale.set(.022,.3,.022);}else{lanternMatrix.position.set(0,i===4?-.15:.15,0);lanternMatrix.scale.set(.25,.035,.25);}lanternMatrix.updateMatrix();lanternFrame.setMatrixAt(i,lanternMatrix.matrix);}carriedLantern.add(lanternFrame);
+const carriedLight=new THREE.PointLight(0xffbc70,0,9,2);carriedLight.castShadow=false;scene.add(carriedLight);
+const lanternLocal=new THREE.Vector3(),lanternEye=new THREE.Vector3();
+const lanternToggle=document.createElement('button');lanternToggle.textContent='Lantern · O';lanternToggle.hidden=true;lanternToggle.style.cssText='position:fixed;right:18px;bottom:100px;z-index:51;background:#211b15;color:#edc487;border:1px solid #a89672;padding:8px';document.body.append(lanternToggle);
+function toggleLantern(){if(!lanternOwned)return false;lanternRaised=!lanternRaised;updateCarriedLantern();return lanternRaised;}
+lanternToggle.addEventListener('click',toggleLantern);window.addEventListener('keydown',e=>{if(e.code==='KeyO'&&!e.repeat&&!/INPUT|TEXTAREA/.test(e.target.tagName)){e.preventDefault();toggleLantern();}});
+function updateCarriedLantern(){
+ carriedLantern.visible=lanternOwned&&lanternRaised;carriedLight.visible=carriedLantern.visible&&!inInn;carriedLight.intensity=carriedLight.visible?5:0;
+ lanternLocal.set(.42,.95,.12);lanternEye.set(.24,-.24,-.5).applyQuaternion(camera.quaternion).add(camera.position);actor.worldToLocal(lanternEye);lanternLocal.lerp(lanternEye,1-THREE.MathUtils.smoothstep(view.distance,.25,1.8));carriedLantern.position.copy(lanternLocal);
+ carriedLight.position.copy(actor.position);carriedLight.position.y+=1.1;lanternToggle.hidden=!lanternOwned;lanternToggle.textContent=lanternRaised?'Lower lantern · O':'Raise lantern · O';lanternToggle.setAttribute('aria-pressed',String(lanternRaised));
+}
+
 const townNightLights=[];squareRoot.traverse(o=>{if(o.isPointLight)townNightLights.push(o);});
 const cycleA=new THREE.Color(),cycleB=new THREE.Color();
 function cycleBlend(a,b,t){return cycleA.setHex(a).lerp(cycleB.setHex(b),t);}
@@ -1560,7 +1577,7 @@ function applyDaylight(){
  morning.intensity=mix(4);morning.color.copy(cycleBlend(a[5],b[5],f));
  const arc=(t-300)/700*Math.PI;morning.position.set(80-500*Math.cos(arc),Math.max(12,500*Math.sin(arc)),-200);morning.target.position.set(80,0,0);
  nightSky.position.copy(camera.position);nightMoon.position.set(-400,650,-700);nightMoon.quaternion.copy(camera.quaternion);moonUniforms.phase.value=moonPhase();moonUniforms.opacity.value=night;nightMoon.material.opacity=night;nightStars.material.opacity=night*.85;nightSky.visible=!inInn&&night>.001;
- updateAurora(night);updateFireflies(night);
+ updateAurora(night);updateFireflies(night);updateCarriedLantern();
  chapelWindowMaterial.emissiveIntensity=.3+night*2;
  squareGlow.emissiveIntensity=.08+night*1.5;lampMat.emissiveIntensity=.06+night*1.6;
  townNightLights.forEach((o,i)=>{o.intensity=night*9;o.visible=i<2&&night>.001;});
@@ -1586,7 +1603,7 @@ async function restAtBed(){
  const report={before,after:{hp:playerHP,max:stats.hp,focus,seconds:worldSeconds,position:actor.position.toArray()},advancedSeconds:passed,fadeOpacity:doorVeil.style.opacity};console.info('REST_SMOKE',JSON.stringify(report));return report;
 }
 restPrompt.addEventListener('click',restAtBed);window.addEventListener('keydown',e=>{if(e.code==='KeyE'&&!e.repeat&&canRest()){e.preventDefault();restAtBed();}});
-export async function restSmoke(){const saved={hp:playerHP,focus,p:actor.position.clone(),inside:inInn,kind:interiorKind,seconds:worldSeconds};try{inInn=true;interiorKind='inn';actor.position.set(...innSpawn);playerHP=1;focus=0;worldSeconds=1100;return await restAtBed();}finally{playerHP=saved.hp;focus=saved.focus;actor.position.copy(saved.p);inInn=saved.inside;interiorKind=saved.kind;worldSeconds=saved.seconds;updateBars();refreshAbilities();squareAtmosphere();}}
+export async function restSmoke(){const saved={hp:playerHP,focus,p:actor.position.clone(),inside:inInn,kind:interiorKind,seconds:worldSeconds,dawns:worldDawns};try{inInn=true;interiorKind='inn';actor.position.set(...innSpawn);playerHP=1;focus=0;worldSeconds=1100;return await restAtBed();}finally{playerHP=saved.hp;focus=saved.focus;actor.position.copy(saved.p);inInn=saved.inside;interiorKind=saved.kind;worldSeconds=saved.seconds;worldDawns=saved.dawns;updateBars();refreshAbilities();squareAtmosphere();}}
 
 // Reproducible accelerated diagnostics; restores the clock and player on exit.
 export function cycleRegressionSmoke(){
@@ -1671,13 +1688,14 @@ const economyStatus=document.createElement('div');economyStatus.setAttribute('ar
 const economyPrompt=document.createElement('button'),shopPanel=document.createElement('section');
 const economyStyle='color:var(--ui-text,#eadcc0);background:var(--ui-panel-mid,#171b20ee);border:1px solid var(--ui-accent,#a89672);padding:8px 14px;border-radius:3px;';
 economyPrompt.style.cssText=economyStyle+'position:fixed;bottom:27%;left:50%;transform:translateX(-50%);z-index:50';economyPrompt.hidden=true;document.body.append(economyPrompt);
-shopPanel.style.cssText=economyStyle+'position:fixed;right:18px;top:70px;z-index:60;display:none';shopPanel.setAttribute('aria-label','Shop');shopPanel.innerHTML='<div>Buy</div><button data-trade="remedy">remedy · 10</button> <button data-trade="tonic">tonic · 8</button><div>Sell</div><button data-trade="bead">rough bead · 3</button> <button data-trade="close">Close</button>';for(const b of shopPanel.querySelectorAll('button'))b.style.cssText=economyStyle;document.body.append(shopPanel);
+shopPanel.style.cssText=economyStyle+'position:fixed;right:18px;top:70px;z-index:60;display:none';shopPanel.setAttribute('aria-label','Shop');shopPanel.innerHTML='<div>Buy</div><button data-trade="remedy">remedy · 10</button> <button data-trade="tonic">tonic · 8</button><button data-trade="lantern">lantern · 15</button><div>Sell</div><button data-trade="bead">rough bead · 3</button> <button data-trade="close">Close</button>';for(const b of shopPanel.querySelectorAll('button'))b.style.cssText=economyStyle;document.body.append(shopPanel);
 const shopKeeper=tavernFigure(0,0,0x65715b);tavernRoot.remove(shopKeeper);outdoor.add(shopKeeper);shopKeeper.position.set(57,terrainHeight(57,8),8);shopKeeper.rotation.y=Math.PI;shopKeeper.userData.facing=Math.PI;
 function shopOpen(){const hour=cycleState().t/50;return hour>=6&&hour<18;}
 function nearShop(){return !inInn&&!playerDead&&Math.hypot(actor.position.x-57,actor.position.z-5.4)<3.3;}
 function economyHUD(){economyStatus.textContent='Gold '+gold+' · rough bead '+roughBeads+(bounty.accepted?' · '+(bounty.claimed?'Complete':bounty.kills+'/5'):'');}
 function trade(kind){
  if(!nearShop()||!shopOpen())return false;
+ if(kind==='lantern'){if(lanternOwned){log('SHOP','Already owned');return false;}if(gold<15){log('SHOP','Not enough gold');return false;}goldChange(-15,'Buy lantern');lanternOwned=true;shopPanel.querySelector('[data-trade=lantern]').disabled=true;updateCarriedLantern();return true;}
  if(kind==='bead'){if(roughBeads<1){log('SHOP','No rough bead');return false;}roughBeads--;goldChange(3,'Sell rough bead');return true;}
  const price=kind==='remedy'?10:kind==='tonic'?8:0;if(!price)return false;
  if(gold<price){log('SHOP','Not enough gold');return false;}
@@ -1736,10 +1754,10 @@ export function economySmoke(){
 }
 
 // Opt-in live diagnostic entry; regular play never takes this path.
-if(new URLSearchParams(location.search).get('smoke')==='economy')ready.then(async()=>{
+if(['economy','night'].includes(new URLSearchParams(location.search).get('smoke')))ready.then(async()=>{
  const transcript={at:new Date().toISOString(),initial:snapshot()};
  try{
- transcript.economy=economySmoke();transcript.bounty=bountySmoke();transcript.interiors=townInteriorSmoke();transcript.gameplay=gameplaySmoke();transcript.fences=terrainDetailSmoke();transcript.expedition=expeditionSmoke();transcript.terrain=terrainPlacementReport();transcript.cycle=cycleRegressionSmoke();transcript.rest=await restSmoke();transcript.company=townLifeSmoke();transcript.environment=environmentSmoke();transcript.audio=await environmentAudioSmoke();
+ transcript.night=await nightSkySmoke();transcript.economy=economySmoke();transcript.bounty=bountySmoke();transcript.interiors=townInteriorSmoke();transcript.gameplay=gameplaySmoke();transcript.fences=terrainDetailSmoke();transcript.expedition=expeditionSmoke();transcript.terrain=terrainPlacementReport();transcript.cycle=cycleRegressionSmoke();transcript.rest=await restSmoke();transcript.company=townLifeSmoke();transcript.environment=environmentSmoke();transcript.audio=await environmentAudioSmoke();
  transcript.counterPerformance=[];const saved={p:actor.position.clone(),inside:inInn,kind:interiorKind,seconds:worldSeconds};for(const seconds of [600,1100])for(const kind of ['square','tavern']){worldSeconds=seconds;inInn=kind==='tavern';interiorKind='tavern';actor.position.set(kind==='square'?80:40,0,0);squareAtmosphere();updateView(1);renderer.render(scene,camera);transcript.counterPerformance.push({seconds,kind,calls:renderer.info.render.calls,triangles:renderer.info.render.triangles});}actor.position.copy(saved.p);inInn=saved.inside;interiorKind=saved.kind;worldSeconds=saved.seconds;squareAtmosphere();
  }catch(e){transcript.error=String(e);console.error('ECONOMY_REGRESSION',e);}
  transcript.consoleIssues=[...economyIssues];transcript.noAudioContext=typeof window.AudioContext==='undefined'&&typeof window.webkitAudioContext==='undefined';const download=document.createElement('a');download.textContent='Save transcript';download.download='economy-smoke.txt';download.href=URL.createObjectURL(new Blob([JSON.stringify(transcript,null,2)],{type:'text/plain'}));download.style.cssText='position:fixed;left:10px;top:80px;z-index:9999';document.body.append(download);const saveLog=document.createElement('button');saveLog.textContent='Save log';saveLog.style.cssText='position:fixed;left:10px;top:110px;z-index:9999';saveLog.addEventListener('click',downloadLog);document.body.append(saveLog);const output=document.createElement('script');output.id='economy-smoke-result';output.type='application/json';output.textContent=JSON.stringify(transcript);document.body.append(output);console.info('ECONOMY_REGRESSION_COMPLETE',JSON.stringify(transcript));
@@ -1756,3 +1774,35 @@ function bountyKill(){if(bounty.accepted&&!bounty.claimed&&bounty.kills<5){bount
 boardPanel.querySelector('button').addEventListener('click',boardAction);
 function advanceBounty(){if(!nearBoard())boardPanel.style.display='none';const b=boardPanel.querySelector('button');b.textContent=!bounty.accepted?'Accept':bounty.claimed?'Complete':bounty.kills>=5?'Claim':bounty.kills+'/5';b.disabled=bounty.accepted&&(bounty.claimed||bounty.kills<5);}
 export function bountySmoke(){const saved={p:actor.position.clone(),inside:inInn,kind:interiorKind};inInn=false;playerDead=false;actor.position.set(83,terrainHeight(83,8),8);economyInteract();const accepted=boardAction(),progress=[bounty.kills],e=enemies[0];for(let i=0;i<5;i++){if(!e.alive)updateGoblin(RESPAWN_SECONDS+.01,e);damageGoblin(e.hp,false,e);progress.push(bounty.kills);}const before=gold,claim=boardAction(),after=gold,again=boardAction();updateGoblin(RESPAWN_SECONDS+.01,e);const out={text:bountyText,accepted,progress,before,claim,after,again,afterAgain:gold,hud:economyStatus.textContent};actor.position.copy(saved.p);inInn=saved.inside;interiorKind=saved.kind;advanceBounty();console.info('BOUNTY_SMOKE',JSON.stringify(out));return out;}
+
+// Explicit diagnostics only. Reload the page after a smoke run.
+export async function nightSkySmoke(){
+ const saved={seconds:worldSeconds,dawns:worldDawns,inside:inInn,kind:interiorKind,p:actor.position.clone(),gold,owned:lanternOwned,raised:lanternRaised,distance:view.distance,target:view.targetDistance};
+ const out={phases:[],auroraSchedule:[],auroraFades:[],meteors:[],fireflies:{count:fireflySites.length,sites:fireflySites,heights:[.68,1.32]},performance:[]};
+ try{
+ inInn=false;worldSeconds=1100;worldDawns=0;
+ for(let d=0;d<12;d++){squareAtmosphere();out.phases.push({day:worldDawns,phase:moonPhase(),light:daylightReport().relativeLight});advanceWorldTime(1200);}
+ for(let d=0;d<60;d++)out.auroraSchedule.push({day:d,aurora:auroraNight(d)});
+ worldDawns=out.auroraSchedule.find(r=>r.aurora).day;
+ for(const t of [875,925,975,1050,0,250,300,375,400]){worldSeconds=t;squareAtmosphere();out.auroraFades.push({t,night:cycleState().night,opacity:auroraUniforms.opacity.value,visible:auroraBands.visible&&nightSky.visible});}
+ out.aurora={bands:auroraBands.children.length,palette:['#40ad63','#d4ad45'],maximumAlpha:.22};
+ for(const inside of [false,true])for(const t of [600,1100]){inInn=inside;worldSeconds=t;squareAtmosphere();advanceMeteors(.1);out.meteors.push({inside,t,visible:meteor.visible&&nightSky.visible});out.fireflies[inside?'indoor'+t:'outdoor'+t]={visible:fireflies.visible&&outdoor.visible,opacity:fireflyUniforms.opacity.value};}
+ inInn=false;worldSeconds=1100;meteorWait=90;meteorSerial=0;meteorClock=0;meteorEvents.length=0;
+ for(let i=0;i<120000;i++)advanceMeteors(.1);out.meteorEvents=meteorEvents.slice();out.meteorLifetime=.85;out.meteorNightSeconds=meteorClock;
+ out.marsh=marshReport();out.marshMaterial={opacity:marshLights.material.opacity};
+ worldSeconds=400;actor.position.set(57,playerGround(57,5.4),5.4);gold=30;lanternOwned=false;lanternRaised=false;
+ const before=gold,bought=trade('lantern'),after=gold,second=trade('lantern');out.lantern={price:15,before,bought,after,second,afterSecond:gold};
+ toggleLantern();out.lantern.raised={owned:lanternOwned,on:lanternRaised};
+ out.lantern.cameras=[];for(const distance of [.1,3,18]){view.distance=distance;view.targetDistance=distance;updateView(1);squareAtmosphere();out.lantern.cameras.push({distance,visible:carriedLantern.visible,modelVisible:model?.visible,position:carriedLantern.position.toArray(),light:carriedLight.intensity,radius:carriedLight.distance,decay:carriedLight.decay});}
+ toggleLantern();out.lantern.lowered={on:lanternRaised,intensity:carriedLight.intensity};toggleLantern();
+ inInn=true;interiorKind='inn';actor.position.set(...innSpawn);worldSeconds=1100;out.lantern.sleep=await restAtBed();out.lantern.afterSleep={owned:lanternOwned,raised:lanternRaised,hour:cycleState().t/50,indoorIntensity:carriedLight.intensity};
+ view.distance=18;view.targetDistance=18;
+ for(const seconds of [600,1100])for(const raised of [false,true]){
+ worldSeconds=seconds;lanternRaised=raised;
+ for(const [stage,x,z,kind] of [['inn',-43.2,-6.5,'inn'],['chamber',120,4,'ruin'],['bridge',163,-140],['harbor',550,28],['marsh approach',550,490],['south road',80,160],['clearing',80,320],['square',80,0],['tavern',40,2,'tavern']]){
+ inInn=!!kind;if(kind)interiorKind=kind;actor.position.set(x,kind?0:playerGround(x,z),z);squareAtmosphere();updateView(1);squareAtmosphere();renderer.render(scene,camera);const calls=renderer.info.render.calls;
+ const added=[auroraBands,meteor,fireflies,carriedLantern],vis=added.map(o=>o.visible);added.forEach(o=>o.visible=false);const light=carriedLight.visible;carriedLight.visible=false;renderer.render(scene,camera);const baseline=renderer.info.render.calls;added.forEach((o,i)=>o.visible=vis[i]);carriedLight.visible=light;
+ out.performance.push({seconds,raised,stage,calls,baseline,delta:calls-baseline});}}
+ out.terrain=terrainPlacementReport();out.shadows=renderer.shadowMap.enabled;return out;
+ }finally{worldSeconds=saved.seconds;worldDawns=saved.dawns;inInn=saved.inside;interiorKind=saved.kind;actor.position.copy(saved.p);gold=saved.gold;lanternOwned=saved.owned;lanternRaised=saved.raised;view.distance=saved.distance;view.targetDistance=saved.target;shopPanel.querySelector('[data-trade=lantern]').disabled=lanternOwned;squareAtmosphere();economyHUD();}
+}
