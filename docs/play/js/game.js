@@ -110,7 +110,7 @@ for(let i=0;i<vertices.count;i++){
 terrainGeo.setAttribute('color',new THREE.BufferAttribute(colors,3));terrainGeo.computeVertexNormals();
 outdoor.add(new THREE.Mesh(terrainGeo,new THREE.MeshStandardMaterial({vertexColors:true,roughness:1})));
 const waterMaterial=new THREE.MeshStandardMaterial({color:0x417f82,roughness:.38,metalness:.12,side:THREE.DoubleSide});
-const sea=new THREE.Mesh(new THREE.PlaneGeometry(600,2100),waterMaterial);sea.rotation.x=-Math.PI/2;sea.position.set(913,-.8,0);outdoor.add(sea);
+const sea=new THREE.Mesh(new THREE.PlaneGeometry(600,2100),waterMaterial);sea.rotation.x=-Math.PI/2;sea.position.set(830,-.8,0);outdoor.add(sea);
 const rv=[],ri=[];
 for(let i=0;i<riverPoints.length;i++){
  const p=riverPoints[i],prev=riverPoints[Math.max(0,i-1)],next=riverPoints[Math.min(riverPoints.length-1,i+1)],dx=next[0]-prev[0],dz=next[1]-prev[1],len=Math.hypot(dx,dz);
@@ -893,14 +893,14 @@ window.addEventListener('pagehide',()=>{
 // Explicit diagnostic only: exercises the same movement and proximity functions as input.
 export function traversalSmoke(){
  const records=[];let maxGroundError=0,maxOutdoorStep=0,walked=0;
- function record(stage){squareAtmosphere();renderer.render(scene,camera);records.push({stage,...snapshot()});}
+ function record(stage){squareAtmosphere();updateView(1);renderer.render(scene,camera);records.push({stage,...snapshot()});}
  function walk(dx,dz,n){const direction=new THREE.Vector3(dx,0,dz).normalize();for(let i=0;i<n;i++){const before=actor.position.clone(),wasInn=inInn;simulate(direction,true,.05);if(!inInn&&!wasInn){const step=Math.hypot(actor.position.x-before.x,actor.position.z-before.z);maxOutdoorStep=Math.max(maxOutdoorStep,step);walked+=step;maxGroundError=Math.max(maxGroundError,Math.abs(actor.position.y-terrainHeight(actor.position.x,actor.position.z)));}}}
  inInn=true;inSquare=false;actor.position.set(40,0,7.3);worldEvents.length=0;walk(0,1,2);record('front door');
  walk(0,1,1084);record('forest opening');for(const e of enemies)updateGoblin(0,e);record('proximity aggro');
  walk(0,-1,1000);record('return along road');
  // Approach the east/west path at Z=20 without crossing the front door again.
- const steps=Math.round((actor.position.z-20)/.3);walk(0,-1,Math.max(0,steps));record('square path');
+ const steps=Math.round(Math.abs(actor.position.z-20)/.3);walk(0,actor.position.z>20?-1:1,steps);record('square path');
  const eastStart=actor.position.clone();walk(1,0,2100);record('coast blocked');
- const report={records,maxGroundError,maxOutdoorStep,walked,eastDistance:actor.position.x-eastStart.x,doorEvents:worldEvents.length,outdoorTransitions:0};
+ const report={records,maxGroundError,maxOutdoorStep,walked,eastDistance:actor.position.x-eastStart.x,doorEvents:worldEvents.filter(e=>e.type==='door').length,outdoorTransitionEvents:worldEvents.filter(e=>e.type!=='door'),continuous:maxOutdoorStep<=RUN_SPEED*.05+1e-6};
  console.info('WORLD_SMOKE',JSON.stringify(report));return report;
 }
