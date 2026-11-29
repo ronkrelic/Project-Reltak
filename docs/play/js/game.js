@@ -1035,7 +1035,7 @@ function tick(now){
  simulate(movementIntent(),keys.has('ShiftLeft')||keys.has('ShiftRight'),dt);
  for(const enemy of enemies)updateGoblin(dt,enemy);
  updateProjectiles(dt);
- if(!resting)advanceWorldTime(clockDelta);restPrompt.hidden=!canRest();advanceMeteors(dt);advanceDistant(dt);advanceMarsh(dt);advanceClouds(dt);advanceWildlife(dt);advanceAmbience(dt);advanceCompany(dt);advanceEconomy(dt);advanceLoot(dt);advanceRumors(dt);advanceHammer(dt);advanceTownSounds(dt);updateView(dt);updateEnemyPlates();innCutaway(performance.now()/1000);squareAtmosphere();renderer.render(scene,camera);frame=requestAnimationFrame(tick);
+ if(!resting)advanceWorldTime(clockDelta);restPrompt.hidden=!canRest();advanceMeteors(dt);advanceDistant(dt);advanceMarsh(dt);advanceClouds(dt);advanceWildlife(dt);advanceAmbience(dt);advanceFarm(dt);advanceCompany(dt);advanceEconomy(dt);advanceLoot(dt);advanceRumors(dt);advanceHammer(dt);advanceTownSounds(dt);updateView(dt);updateEnemyPlates();innCutaway(performance.now()/1000);squareAtmosphere();renderer.render(scene,camera);frame=requestAnimationFrame(tick);
 }
 updateView(0);frame=requestAnimationFrame(tick);
 // Read-only diagnostics for live verification; no simulation depends on this view.
@@ -1106,6 +1106,8 @@ for(const [x1,x2] of [[-90,-25],[-25,45],[115,180],[180,245]]){
  if(x2===45||x2===245){fence([x2,75],[x2,104]);fence([x2,112],[x2,145]);}
 }
 fence([40,160],[75,160]);fence([85,160],[125,160]);fence([74,180],[74,210]);fence([86,230],[86,260]);
+// Permanent paddock west of the granary; the road and door approaches stay clear.
+fence([31,-6],[39,-6]);fence([39,-6],[39,6]);fence([39,6],[31,6]);fence([31,6],[31,-6]);
 const inventory={};
 function addProp(type,x,z,size=1){
  const radius=({barrel:.65,crate:.8,cart:2.3,hay:.9,log:2.1,stump:.65,boulder:1.5,bush:1,driftwood:1,marshRock:.85})[type]*size;
@@ -1851,3 +1853,26 @@ export async function persistenceSmoke(stage='earn'){
  if(stage==='claim'){while(bounty.kills<5){const e=enemies[0];if(!e.alive)updateGoblin(RESPAWN_SECONDS+.01,e);damageGoblin(e.hp,false,e);}actor.position.set(83,terrainHeight(83,8),8);const before=gold;const first=boardAction(),again=boardAction();console.info('CLAIM_CHECK',JSON.stringify({before,after:gold,first,again}));}
  inInn=true;interiorKind='inn';actor.position.set(...innSpawn);worldSeconds=1100;await restAtBed();return persistenceReport();
 }
+
+// Outdoor life is transient scenery: one instanced box batch, no targets or save fields.
+function lifeBatch(capacity){const mesh=new THREE.InstancedMesh(new THREE.BoxGeometry(1,1,1),new THREE.MeshStandardMaterial({roughness:1}),capacity);mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);mesh.frustumCulled=false;mesh.raycast=()=>{};outdoor.add(mesh);return mesh;}
+const farmBatch=lifeBatch(64),lifeDummy=new THREE.Object3D(),lifeColor=new THREE.Color();
+const farmAnimals=Array.from({length:4},(_,i)=>({x:33+i,z:-3+i*2,yaw:0,scatter:0,kind:i===3?'goat':'chicken',mode:'idle'}));
+function lifeBox(mesh,n,a,dx,y,dz,w,h,d,color,tilt=0){const c=Math.cos(a.yaw),s=Math.sin(a.yaw);lifeDummy.position.set(a.x+c*dx+s*dz,terrainHeight(a.x,a.z)+y,a.z-s*dx+c*dz);lifeDummy.rotation.set(tilt,a.yaw,0);lifeDummy.scale.set(w,h,d);lifeDummy.updateMatrix();mesh.setMatrixAt(n,lifeDummy.matrix);mesh.setColorAt(n,lifeColor.setHex(color));return n+1;}
+function lifeStep(a,x,z,speed,dt){const dx=x-a.x,dz=z-a.z,d=Math.hypot(dx,dz);if(d>.03){const m=Math.min(d,speed*dt);a.x+=dx/d*m;a.z+=dz/d*m;a.yaw=Math.atan2(dx,dz);}return d;}
+function advanceFarm(dt){let n=0;const hour=worldSeconds/50,night=hour<6||hour>=18,t=worldDawns*1200+worldSeconds;
+ for(const [i,a] of farmAnimals.entries()){const goat=a.kind==='goat';if(!inInn&&(keys.has('ShiftLeft')||keys.has('ShiftRight'))&&Math.hypot(actor.position.x-a.x,actor.position.z-a.z)<2)a.scatter=1.4;a.scatter=Math.max(0,a.scatter-dt);
+ const phase=Math.floor(t/(goat?17:9)+i),rest=night||phase%4===0;
+ let x=night?33+i*.95:35+Math.sin(phase*2.17+i)*2.2,z=night?-5:Math.cos(phase*1.71+i)*4.4;
+ if(a.scatter){x=a.x+(a.x-actor.position.x);z=a.z+(a.z-actor.position.z);}x=THREE.MathUtils.clamp(x,32,38);z=THREE.MathUtils.clamp(z,-5,5);
+ const d=lifeStep(a,x,z,night?.35:a.scatter?2.1:goat?.28:.5,rest&&!night?0:dt);a.mode=night?(goat?'lying':'roosting'):a.scatter?'scatter':rest?'grazing':d>.1?'wandering':'pecking';
+ const low=night?.55:1,bob=night?0:Math.sin(t*6+i)*.035,body=goat?0xb2a28a:0xd6c5a0;
+ n=lifeBox(farmBatch,n,a,0,(goat?.64:.36)*low,0,goat?.55:.3,(goat?.58:.36)*low,goat?1.05:.48,body);
+ const peck=!night&&(rest||d<.1),hy=(goat?.98:.68)*low+(peck?-.15:bob);
+ n=lifeBox(farmBatch,n,a,0,hy,goat?.51:.22,goat?.28:.19,goat?.34:.22,goat?.35:.22,body,peck?.4:0);
+ if(goat){for(const s of [-1,1]){n=lifeBox(farmBatch,n,a,s*.19,hy+.22,.49,.06,.24,.06,0x655849);n=lifeBox(farmBatch,n,a,s*.22,hy,.53,.22,.08,.14,body);}}
+ else {n=lifeBox(farmBatch,n,a,0,hy,.37,.1,.08,.13,0xbd8f40);n=lifeBox(farmBatch,n,a,0,hy+.13,.23,.06,.1,.12,0x9c5340);}
+ if(!night)for(const s of [-1,1])for(const z of (goat?[-.35,.35]:[0]))n=lifeBox(farmBatch,n,a,s*(goat?.2:.1),goat?.25:.12,z,.055,goat?.4:.22,.06,0x75614a);
+ }farmBatch.count=n;farmBatch.instanceMatrix.needsUpdate=true;if(farmBatch.instanceColor)farmBatch.instanceColor.needsUpdate=true;
+}
+advanceFarm(0);
