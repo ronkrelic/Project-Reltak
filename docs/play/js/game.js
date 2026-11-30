@@ -11,7 +11,7 @@ import {HUD} from './hud.js';
 
 initCapture();
 const weather={day:-1,events:[],intensity:0,wet:0,phase:'dry'},rainGray=new THREE.Color(0x717e88);
-const economyDiagnostic=['economy','night'].includes(new URLSearchParams(location.search).get('smoke')),economyIssues=[];
+const economyDiagnostic=['economy','night','weather'].includes(new URLSearchParams(location.search).get('smoke')),economyIssues=[];
 if(economyDiagnostic){
  if(new URLSearchParams(location.search).has('silent')){window.AudioContext=undefined;window.webkitAudioContext=undefined;}
  for(const level of ['warn','error']){const original=console[level].bind(console);console[level]=(...args)=>{economyIssues.push({level,message:args.map(String).join(' ')});original(...args);};}
@@ -2020,13 +2020,13 @@ function makeWashup(kind,x,z,random=Math.random){
  if(kind==='bottle'){const glass=mat(0x346b46,.22);glass.metalness=.12;piece(new THREE.CylinderGeometry(.12,.14,.42,7),glass,0,.16,0).rotation.z=1.25;piece(new THREE.CylinderGeometry(.055,.055,.18,7),glass,-.25,.24,0).rotation.z=1.25;if(random()<.25)reward=1+Math.floor(random()*2);else if(random()<1/3)note=Math.floor(random()*seaNotes.length);}
  else if(kind==='wood'){piece(new THREE.CylinderGeometry(.11,.18,1.5,6),mat(0xc5bfa1),0,.16,0).rotation.z=1.5;for(let i=0;i<3;i++)piece(new THREE.BoxGeometry(.8,.012,.018),mat(0x8b8979),.08,.26,i*.07-.07).rotation.y=.15+i*.07;}
  else {piece(new THREE.SphereGeometry(.24,8,5),mat(0xcacabb),0,.55,0).scale.set(.8,1,1.5);piece(new THREE.SphereGeometry(.14,7,5),mat(0xb6c6ca),0,.85,.18);piece(new THREE.ConeGeometry(.055,.3,5),mat(0x595953),0,.84,.41).rotation.x=Math.PI/2;for(const dx of [-.1,.1])piece(new THREE.CylinderGeometry(.018,.018,.35,5),mat(0x676953),dx,.2,0);piece(new THREE.BoxGeometry(.4,.08,.4),mat(0x555c63),0,.63,-.04);}
- g.position.set(x,terrainHeight(x,z)+.035,z);g.rotation.y=random()*Math.PI*2;shoreGifts.add(g);return {kind,x,z,g,reward,note,examined:false,lastX:actor.position.x,lastZ:actor.position.z};
+ g.position.set(x,terrainHeight(x,z)+.035,z);g.rotation.y=random()*Math.PI*2;shoreGifts.add(g);return {kind,x,z,g,reward,note,examined:false,lastX:actor.position.x,lastZ:actor.position.z,departed:worldSeconds>=900};
 }
 function renewWashups(random=Math.random){
  for(const w of washups)oldWashups.push({g:w.g,left:2});washups=[];
  if(random()>=.5)return;
  const n=1+Math.floor(random()*3);
- for(let i=0;i<n;i++){let spot=null;for(let tries=0;tries<80&&!spot;tries++){const z=60+random()*160;for(let x=535;x<610;x+=1){const h=terrainHeight(x,z);if(h>.05&&h<.65&&riverDistance(x,z)>28&&washups.every(w=>Math.hypot(w.x-x,w.z-z)>4)){spot={x,z};break;}}}if(!spot)continue;const r=random();washups.push(makeWashup(r<.45?'bottle':r<.85?'wood':'bird',spot.x,spot.z,random));}
+ for(let i=0;i<n;i++){let spot=null;for(let tries=0;tries<80&&!spot;tries++){const z=60+random()*160;for(let x=535;x<610;x+=.25){const h=terrainHeight(x,z);if(h>.05&&h<.2&&riverDistance(x,z)>28&&washups.every(w=>Math.hypot(w.x-x,w.z-z)>4)){spot={x,z};break;}}}if(!spot)continue;const r=random();washups.push(makeWashup(r<.45?'bottle':r<.85?'wood':'bird',spot.x,spot.z,random));}
 }
 function nearWashup(){return washups.find(w=>w.g.visible&&supplyNear(w,2.8));}
 function examineWashup(w){if(!w||!w.g.visible||!supplyNear(w,2.8))return false;let text;
@@ -2038,11 +2038,11 @@ function examineWashup(w){if(!w||!w.g.visible||!supplyNear(w,2.8))return false;l
 const washButton=supplyButton('Examine · E',()=>examineWashup(nearWashup()));
 window.addEventListener('keydown',e=>{if(e.code!=='KeyE'||e.repeat||/INPUT|TEXTAREA/.test(e.target.tagName))return;const w=nearWashup();if(w){e.preventDefault();examineWashup(w);}else{const f=fires.find(f=>supplyNear(f));if(f){e.preventDefault();toggleFire(f);}}});
 function advanceWashups(dt){
- for(const w of washups){if(w.kind==='bird'){w.g.visible=worldSeconds<900;const still=Math.hypot(actor.position.x-w.lastX,actor.position.z-w.lastZ)<.025;if(still&&supplyNear(w,12))w.g.rotation.y=Math.atan2(actor.position.x-w.x,actor.position.z-w.z);w.lastX=actor.position.x;w.lastZ=actor.position.z;}}
+ for(const w of washups){if(w.kind==='bird'){if(worldSeconds>=900)w.departed=true;w.g.visible=!w.departed;const still=Math.hypot(actor.position.x-w.lastX,actor.position.z-w.lastZ)<.025;if(still&&supplyNear(w,12))w.g.rotation.y=Math.atan2(actor.position.x-w.x,actor.position.z-w.z);w.lastX=actor.position.x;w.lastZ=actor.position.z;}}
  for(const w of oldWashups){w.left-=dt;w.g.traverse(o=>{if(o.material){o.material.transparent=true;o.material.opacity=Math.max(0,w.left/2);}});if(w.left<=0)clearGift(w.g);}oldWashups=oldWashups.filter(w=>w.left>0);
  washButton.hidden=!nearWashup();
 }
-function rainEnvelope(){weather.intensity=0;weather.wet=0;weather.phase='dry';for(const e of weather.events){const age=worldSeconds-e.start;if(age>=0&&worldSeconds<e.end){weather.intensity=Math.min(1,age/20,(e.end-worldSeconds)/20);weather.phase=age<20?'build-up':worldSeconds>e.end-20?'taper':'steady';}else if(worldSeconds>=e.end&&worldSeconds<e.end+90){weather.wet=Math.max(weather.wet,1-(worldSeconds-e.end)/90);if(!weather.intensity)weather.phase='gleam';}}weather.wet=Math.max(weather.wet,weather.intensity);}
+function rainEnvelope(){weather.intensity=0;weather.wet=0;weather.phase='dry';for(const e of weather.events){const age=worldSeconds-e.start;if(age>=0&&worldSeconds<e.end){weather.intensity=Math.min(1,age/20,(e.end-worldSeconds)/20);weather.phase=age<20?'build-up':worldSeconds>e.end-20?'taper':'steady';weather.wet=Math.max(weather.wet,age<20?weather.intensity:1);}else if(worldSeconds>=e.end&&worldSeconds<e.end+90){weather.wet=Math.max(weather.wet,1-(worldSeconds-e.end)/90);if(!weather.intensity)weather.phase='gleam';}}weather.wet=Math.max(weather.wet,weather.intensity);}
 function rainSound(){
  if(!rainAudio&&ambience){try{const c=ambience.context,s=c.createBufferSource(),filter=c.createBiquadFilter(),g=c.createGain();s.buffer=ambience.buses.wind.source.buffer;s.loop=true;filter.type='lowpass';filter.Q.value=.45;g.gain.value=0;s.connect(filter);filter.connect(g);g.connect(c.destination);s.start();rainAudio={source:s,filter,gain:g};}catch{}}
  const water=!inInn&&(riverDistance(actor.position.x,actor.position.z)<30||actor.position.x>530),gain=weather.intensity*(inInn?.007:.04),frequency=inInn?650:water?3300:2100;weather.audioTarget={gain,frequency,inside:inInn,water};
@@ -2298,17 +2298,26 @@ export async function rainShoreSmoke(){
  for(const distance of [.1,18]){view.distance=distance;view.targetDistance=distance;for(const seconds of [400,410,421,530,550,561,605,651]){worldSeconds=seconds;advanceRain(.05);squareAtmosphere();updateView(1);renderer.render(scene,camera);out.cycles.push({distance,seconds,...rainShoreReport(),light:daylightReport().relativeLight,roughness:rainGroundMaterial.roughness,calls:renderer.info.render.calls});}}
  worldSeconds=430;advanceRain(0);const f=fires[0];actor.position.set(f.x,terrainHeight(f.x,f.z),f.z);f.until=survivalNow()+300;advanceFires();out.fires.push({doused:!fireLit(f),refused:!toggleFire(f)});weather.events=[];advanceRain(0);out.fires.push({relit:toggleFire(f),lit:fireLit(f)});
  weather.events=[{start:400,steady:120,end:560}];worldSeconds=430;advanceRain(0);out.fishing={nothing:0,small:0,better:0};for(let i=0;i<100;i++)out.fishing[finishFishing((i+.5)/100).type]++;
- out.audio=[];for(const inside of [false,true]){inInn=inside;advanceRain(0);await new Promise(r=>setTimeout(r,1600));out.audio.push({target:{...weather.audioTarget},actualGain:rainAudio?.gain.gain.value??null,actualFrequency:rainAudio?.filter.frequency.value??null,running:ambience?.context.state||'unavailable',particles:rainStreaks.visible});}
+ out.audio=[];for(const [inside,x,z] of [[false,58,278],[true,-43.2,-6.5],[false,550,90]]){inInn=inside;actor.position.set(x,inInn?0:terrainHeight(x,z),z);advanceRain(0);await new Promise(r=>setTimeout(r,1600));out.audio.push({target:{...weather.audioTarget},actualGain:rainAudio?.gain.gain.value??null,actualFrequency:rainAudio?.filter.frequency.value??null,running:ambience?.context.state||'unavailable',particles:rainStreaks.visible});}
  inInn=false;const marshBefore=marshReport();weather.intensity=1;updateAurora(1);updateFireflies(1);meteorWait=0;advanceMeteors(1);out.suppression={aurora:!auroraBands.visible,fireflies:!fireflies.visible,meteors:!meteor.visible,marshCount:marshReport().lights.length,marshUntouched:JSON.stringify(marshBefore)===JSON.stringify(marshReport())};
  let seed=41;const random=()=>((seed=(Math.imul(seed,1664525)+1013904223)>>>0)/4294967296);out.plans=[];for(let i=0;i<12;i++){planRain(random);out.plans.push(weather.events.map(e=>({...e})));}renewWashups(()=>.1);out.spawn=rainShoreReport().washups;
  const place=w=>actor.position.set(w.x,terrainHeight(w.x,w.z),w.z),x=out.spawn[0]?.x||550,z=out.spawn[0]?.z||90;
  for(let i=0;i<6;i++){const w=makeWashup('bottle',x,z,()=>.9);w.note=i;w.reward=0;washups.push(w);place(w);out.notes.push(examineWashup(w));}
  for(const coins of [1,2]){const w=makeWashup('bottle',x,z,()=>0);w.reward=coins;washups.push(w);place(w);const before=gold;examineWashup(w);const after=gold;examineWashup(w);out.gold.push({coins,delta:after-before,repeat:gold-after});}
- const wood=makeWashup('wood',x,z),bird=makeWashup('bird',x,z);washups.push(wood,bird);place(wood);out.wood=examineWashup(wood);place(bird);out.bird=examineWashup(bird);actor.position.z+=1;bird.lastX=actor.position.x;bird.lastZ=actor.position.z;worldSeconds=899;advanceWashups(0);out.birdBeforeDusk=bird.g.visible;worldSeconds=900;advanceWashups(0);out.birdAtDusk=bird.g.visible;
+ const wood=makeWashup('wood',x,z),bird=makeWashup('bird',x,z);washups.push(wood,bird);place(wood);out.wood=examineWashup(wood);place(bird);out.bird=examineWashup(bird);actor.position.z+=1;bird.lastX=actor.position.x;bird.lastZ=actor.position.z;worldSeconds=899;advanceWashups(0);out.birdBeforeDusk=bird.g.visible;worldSeconds=900;advanceWashups(0);out.birdAtDusk=bird.g.visible;worldSeconds=0;advanceWashups(0);out.birdAfterMidnight=bird.g.visible;
  const count=washups.length;worldSeconds=299;weather.day=worldDawns;advanceWorldTime(2);advanceRain(0);out.dawn={oldCount:count,newDay:worldDawns,retiring:oldWashups.length};advanceWashups(2.1);out.dawn.retired=oldWashups.length===0;
  out.save={key:SAVE_KEY,version:SAVE_VERSION,containsTransient:/weather|washup|rainEvents/.test(JSON.stringify(restState())),existingValid:!!readRest()};out.bell=townVisitSmoke().bell;out.issues=[...economyIssues];return out;
  }finally{
  for(const w of [...washups,...oldWashups])clearGift(w.g);washups=saved.washups;oldWashups=saved.oldWashups;for(const w of washups)w.g.visible=w.kind!=='bird'||saved.state.seconds<900;
- restoreRest(saved.state);actor.position.copy(saved.p);inInn=saved.inside;interiorKind=saved.kind;view.distance=saved.d;view.targetDistance=saved.td;Object.assign(weather,saved.weather);Object.assign(fishingStats,saved.stats);fishingCast=saved.fish;playerDead=saved.dead;advanceRain(0);squareAtmosphere();updateView(1);frame=requestAnimationFrame(tick);
+ Object.assign(weather,saved.weather);restoreRest(saved.state);actor.position.copy(saved.p);inInn=saved.inside;interiorKind=saved.kind;view.distance=saved.d;view.targetDistance=saved.td;Object.assign(fishingStats,saved.stats);fishingCast=saved.fish;playerDead=saved.dead;advanceRain(0);squareAtmosphere();updateView(1);frame=requestAnimationFrame(tick);
  }
+}
+
+// Opt-in, unsaved playtest staging; reload returns to normal weather rolls.
+export async function rainShoreStage({seconds=430,distance=18,inside=false,gift=null}={}){
+ await ready;cancelAnimationFrame(frame);playerDead=false;resting=false;inInn=inside;interiorKind='inn';
+ actor.position.set(573,terrainHeight(573,76),76);if(inside)actor.position.set(...innSpawn);
+ worldSeconds=seconds;weather.day=worldDawns;weather.events=[{start:400,steady:120,end:560}];view.distance=distance;view.targetDistance=distance;view.yaw=0;view.pitch=distance<1?.05:.65;
+ if(gift){const w=makeWashup(gift,573,76,()=>.1);washups.push(w);if(gift==='bottle'){w.reward=2;w.note=0;}actor.position.x+=1;}
+ advanceRain(.05);advanceSurvival(0);squareAtmosphere();updateView(1);renderer.render(scene,camera);return {gold,...rainShoreReport()};
 }
