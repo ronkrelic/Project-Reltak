@@ -550,12 +550,47 @@ const innReady=Promise.all(innAssets.map(fn=>fn()));
 // The duel. Everything here is game logic and staging; none of it knows the camera.
 let playerHP=stats.hp,playerDead=false,playerStagger=0,attack=null,attackCooldown=0,arrowTemplate=null;
 const projectiles=[],enemies=[];let goblin=null;
+
+// Focus skills preserve class identity; world-space aim at every zoom.
+const STONE_RANGE=32,STONE_SPEED=16,STONE_DAMAGE=3,STONE_CONE=Math.cos(Math.PI/6);
+function stoneDirection(){return view.distance<=CAMERA_LOCK_DISTANCE?new THREE.Vector3(-Math.sin(view.yaw),0,-Math.cos(view.yaw)):new THREE.Vector3(Math.sin(actor.rotation.y),0,Math.cos(actor.rotation.y));}
+function castStone(){if(character.class!=='Warrior')return false;return castSkillShot(false);}
+function castNewSkill(){
+ if(character.class==='Warrior')return castStone();
+ if(character.class==='Ranger')return castSkillShot(true);
+ if(!model||playerDead||inInn||attack||attackCooldown>0||playerStagger>0||focus<1||playerHP>=stats.hp)return false;
+ focus--;playerHP=Math.min(stats.hp,playerHP+2);attackCooldown=.9;updateBars();refreshAbilities();log('COMBAT','Mend restores 2 health. Focus '+focus+' of 2.');return true;
+}
+function castSkillShot(arrow){
+ if(!model||playerDead||inInn||inSquare||attack||attackCooldown>0||playerStagger>0)return false;
+ if(focus<1){log('COMBAT','No focus remains. Rest or drink a tonic.');return false;}
+ const direction=stoneDirection(),origin=actor.position.clone().add(new THREE.Vector3(0,1.25,0));
+ const target=enemies.filter(e=>e.alive).map(e=>({e,d:e.group.position.clone().sub(actor.position)})).filter(o=>{const n=Math.hypot(o.d.x,o.d.z);return n>0&&n<=STONE_RANGE&&(o.d.x*direction.x+o.d.z*direction.z)/n>=STONE_CONE;}).sort((a,b)=>a.d.lengthSq()-b.d.lengthSq())[0]?.e;
+ focus--;attackCooldown=.9;refreshAbilities();dismiss();
+ const mesh=new THREE.Mesh(arrow?new THREE.CylinderGeometry(.035,.035,.65,5):new THREE.SphereGeometry(.13,8,6),new THREE.MeshBasicMaterial({color:0xe7dbb7}));mesh.position.copy(origin);scene.add(mesh);
+ const aim=target?target.group.position.clone().add(new THREE.Vector3(0,target.data.model.height*.6,0)).sub(origin).normalize():direction;
+ if(arrow)mesh.quaternion.setFromUnitVectors(new THREE.Vector3(0,1,0),aim);
+ const speed=arrow?24:STONE_SPEED;projectiles.push({stone:true,kind:arrow?'quick shot':'stone',damage:arrow?4:STONE_DAMAGE,speed,mesh,enemy:target,velocity:aim.multiplyScalar(speed),travel:0});
+ if(target)target.aggro=true;
+ log('COMBAT',(arrow?'A quick shot':'A stone')+' flies. Focus '+focus+' of 2.');return true;
+}
+function updateStone(p,dt){
+ const distance=Math.min(p.speed*dt,STONE_RANGE-p.travel),from=p.mesh.position.clone();
+ p.mesh.position.addScaledVector(p.velocity,distance/p.speed);p.travel+=distance;
+ const segment=p.mesh.position.clone().sub(from),length=segment.lengthSq();
+ let hit=null,best=Infinity;
+ for(const e of enemies){if(!e.alive)continue;const chest=e.group.position.clone().add(new THREE.Vector3(0,e.data.model.height*.6,0)),t=length?THREE.MathUtils.clamp(chest.clone().sub(from).dot(segment)/length,0,1):0;
+ if(chest.distanceToSquared(from.clone().addScaledVector(segment,t))<=.75*.75&&t<best){best=t;hit=e;}}
+ if(hit){hit.aggro=true;damageGoblin(p.damage,false,hit);}
+ return !!hit||p.travel>=STONE_RANGE||p.mesh.position.y<=terrainHeight(p.mesh.position.x,p.mesh.position.z)||inInn;
+}
+
 function chooseEnemy(){
  return enemies.filter(e=>e.alive).sort((a,b)=>actor.position.distanceToSquared(a.group.position)-actor.position.distanceToSquared(b.group.position))[0]||null;
 }
 HUD.build(character.name,character.class);
 const helpFoot=document.getElementById('hud-help-foot');
-if(helpFoot){const row=document.createElement('div');row.className='hud-help-row';const key=document.createElement('span');key.className='hud-help-key';key.textContent='Space';const label=document.createElement('span');label.textContent='Jump (outdoors)';row.append(key,label);helpFoot.before(row);}
+if(helpFoot){const row=document.createElement('div');row.className='hud-help-row';const key=document.createElement('span');key.className='hud-help-key';key.textContent='Space / R';const label=document.createElement('span');label.textContent='Jump / '+({Warrior:'stone',Ranger:'quick shot',Mage:'mend'}[character.class])+' (1 Focus)';row.append(key,label);helpFoot.before(row);}
 function updateBars(){HUD.setHealth(playerHP,stats.hp);}
 updateBars();
 const kit=ABILITIES[character.class],spentCombat=new Set(),spentCamp=new Set();
@@ -568,7 +603,7 @@ function abilityState(a){
 }
 function refreshAbilities(){
  for(const a of kit)HUD.setAbilityState(a.key,abilityState(a));
- if(character.class==='Mage')HUD.setFocus(focus);
+ HUD.setFocus(focus);
 }
 function useAbility(key){
  const a=kit[key-1];
@@ -706,6 +741,7 @@ function throwStone(enemy){
 function updateProjectiles(dt){
  for(let i=projectiles.length-1;i>=0;i--){
   const p=projectiles[i],goblin=p.enemy,goblinData=goblin?.data;
+  if(p.stone){if(updateStone(p,dt)){scene.remove(p.mesh);p.mesh.geometry.dispose();p.mesh.material.dispose();projectiles.splice(i,1);}continue;}
   if(p.hostile){
    p.life-=dt;
    if(playerDead||inInn||inSquare||townDistance(actor.position.x,actor.position.z)<TOWN_SAFE_RADIUS||p.life<=0){scene.remove(p.mesh);p.mesh.geometry.dispose();p.mesh.material.dispose();projectiles.splice(i,1);continue;}
@@ -922,6 +958,7 @@ window.addEventListener('keydown',event=>{
  if(event.code==='Escape'){if(!document.pointerLockElement)location.href='index.html';return;}
  if(/^Digit[1-3]$/.test(event.code)){event.preventDefault();if(!event.repeat)useAbility(Number(event.code.slice(-1)));return;}
  if(event.code==='Space'){event.preventDefault();if(!event.repeat)startJump();return;}
+ if(event.code==='KeyR'){event.preventDefault();if(!event.repeat)castNewSkill();return;}
  if(event.code==='KeyF'){event.preventDefault();beginAttack();return;}
  if(event.code==='KeyL'){event.preventDefault();downloadLog();return;}
  if(['KeyW','KeyA','KeyS','KeyD','ShiftLeft','ShiftRight'].includes(event.code)){event.preventDefault();keys.add(event.code);dismiss();}
@@ -2014,3 +2051,25 @@ shopKeeper.userData.commutingOpen=true;shopKeeper.userData.leg=0;
 // Deterministic runtime evidence, separate from player-facing controls.
 export function survivalInitialRest(){return {accepted:!!continuedRest,loaded:continuedRest?JSON.parse(JSON.stringify(continuedRest)):null,current:persistenceReport()};}
 export async function survivalExtendedSmoke(){await ready;cancelAnimationFrame(frame);const saved={state:restState(),p:actor.position.clone(),inside:inInn,kind:interiorKind,hp:playerHP,focus},out={};try{inInn=false;resting=false;playerDead=false;worldSeconds=1100;worldDawns=0;out.night=[];for(const f of fires){actor.position.set(f.x,terrainHeight(f.x,f.z),f.z);f.until=0;advanceSurvival(0);squareAtmosphere();const before={light:daylightReport().relativeLight,sky:nightSky.visible,aurora:auroraBands.visible,alpha:auroraUniforms.opacity.value};toggleFire(f);advanceSurvival(0);squareAtmosphere();const after={light:daylightReport().relativeLight,sky:nightSky.visible,aurora:auroraBands.visible,alpha:auroraUniforms.opacity.value,localIntensity:f.light.intensity,range:f.light.distance,shadow:f.light.castShadow};const gains=[];for(const d of [0,11,23]){actor.position.x=f.x+d;advanceFires();gains.push({distance:d,target:f.gain,audioGain:f.audio?.gain.gain.value??null});}out.night.push({x:f.x,z:f.z,before,after,gains,audio:!!f.audio,context:ambience?.context.state||'unavailable'});}out.nodes={count:forageNodes.length,byKind:Object.fromEntries(['berries','roots','mushrooms'].map(k=>[k,forageNodes.filter(n=>n.kind===k).length])),marshNodes:forageNodes.filter(n=>n.x>260&&n.z>300).length};out.realCast={};const s=fishingSites[0];actor.position.set(s.x,terrainHeight(s.x,s.z),s.z);fishingCast=null;const start=performance.now(),before=supplies.fish,statsBefore={...fishingStats};castFish(s);const samples=[];let last=start;await new Promise(resolve=>{const timer=setInterval(()=>{const now=performance.now(),dt=(now-last)/1000;last=now;ambientClock+=dt;advanceFishing(dt);if(samples.length<3||!fishingCast)samples.push({elapsed:(now-start)/1000,waiting:!!fishingCast,bobY:bobber.position.y,visible:bobber.visible});if(!fishingCast){clearInterval(timer);resolve();}},100);});out.realCast={elapsed:(performance.now()-start)/1000,delta:supplies.fish-before,statsBefore,statsAfter:{...fishingStats},samples};const sampleBefore={...fishingStats},fishBefore=supplies.fish;for(let i=0;i<120;i++){const spot=fishingSites[i%3];actor.position.set(spot.x,terrainHeight(spot.x,spot.z),spot.z);castFish(spot);advanceFishing(8.01);}out.casts={count:120,nothing:fishingStats.nothing-sampleBefore.nothing,small:fishingStats.small-sampleBefore.small,better:fishingStats.better-sampleBefore.better,fishDelta:supplies.fish-fishBefore};actor.position.set(s.x,terrainHeight(s.x,s.z),s.z);castFish(s);actor.position.x+=5;const cancelled=fishingStats.cancelled;advanceFishing(.1);out.cancelled=fishingStats.cancelled===cancelled+1;out.terrain=terrainPlacementReport();out.shadows=renderer.shadowMap.enabled;out.audioFallback=createAmbience(null)===null;out.issues=[...economyIssues];return out;}finally{fishingCast=null;bobber.visible=false;restoreRest(saved.state);actor.position.copy(saved.p);inInn=saved.inside;interiorKind=saved.kind;playerHP=saved.hp;focus=saved.focus;updateBars();squareAtmosphere();advanceSurvival(0);}}
+
+// Explicit diagnostics, never invoked by the normal frame loop. Reload to resume.
+export function combatPause(){cancelAnimationFrame(frame);return {class:character.class,kit:kit.map(a=>({key:a.key,name:a.name})),hp:stats.hp,focus,issues:[...economyIssues]};}
+export function skillSmoke(){
+ cancelAnimationFrame(frame);const saved={s:restState(),p:actor.position.clone(),inside:inInn,kind:interiorKind,yaw:view.yaw,pitch:view.pitch,d:view.distance,td:view.targetDistance,rotation:actor.rotation.y},rows=[];
+ const clear=()=>{for(let i=projectiles.length-1;i>=0;i--)if(projectiles[i].stone){const p=projectiles[i];scene.remove(p.mesh);p.mesh.geometry.dispose();p.mesh.material.dispose();projectiles.splice(i,1);}};
+ const e=enemies[0],old={p:e.group.position.clone(),hp:e.hp,alive:e.alive,aggro:e.aggro,state:e.state};
+ try{inInn=false;inSquare=false;playerDead=false;playerStagger=0;attack=null;actor.position.set(80,terrainHeight(80,180),180);
+ for(const mode of ['isometric','first person']){view.distance=mode==='isometric'?18:.2;view.targetDistance=view.distance;view.yaw=Math.PI;actor.rotation.y=0;attackCooldown=0;focus=2;playerHP=Math.max(1,stats.hp-4);e.alive=true;e.hp=e.data.hp;e.aggro=false;e.group.position.set(80,actor.position.y,200);
+ const before={hp:playerHP,focus,enemyHP:e.hp},accepted=castNewSkill(),p=projectiles.find(p=>p.stone),launch=p?{kind:p.kind,visible:p.mesh.visible,geometry:p.mesh.geometry.type,position:p.mesh.position.toArray(),speed:p.speed}:null;
+ if(p){updateProjectiles(.05);const afterStep=p.mesh.position.toArray();for(let i=0;i<40;i++)updateProjectiles(.05);rows.push({mode,accepted,before,launch,afterStep,after:{hp:playerHP,focus,enemyHP:e.hp,remaining:projectiles.filter(p=>p.stone).length}});}else rows.push({mode,accepted,before,after:{hp:playerHP,focus}});
+ attackCooldown=0;focus=0;const beforeEmpty=projectiles.length,hpEmpty=playerHP;rows.push({mode,emptyAccepted:castNewSkill(),emptyFocus:focus,emptyProjectiles:projectiles.length-beforeEmpty,emptyHeal:playerHP-hpEmpty});clear();}
+ attackCooldown=0;focus=2;const stoneAllowed=castStone();clear();
+ const range=[];for(const distance of [31.5,32,32.5]){attackCooldown=0;focus=2;e.hp=e.data.hp;e.alive=true;e.group.position.set(80,actor.position.y,180+distance);const accepted=castNewSkill(),p=projectiles.find(p=>p.stone);if(p){const target=p.enemy===e;for(let i=0;i<45;i++)updateProjectiles(.05);range.push({distance,accepted,target,damage:e.data.hp-e.hp});}else range.push({distance,accepted});clear();}
+ attackCooldown=0;focus=2;attack=null;e.alive=true;e.hp=e.data.hp;e.group.position.set(80,actor.position.y,181);beginAttack(kit[0],e);const existingStarted=!!attack;for(let i=0;i<100;i++){updateAttack(.05);updateProjectiles(.05);}attack=null;
+ return {class:character.class,rows,stoneAllowed,range,existingStarted,existingAttackType:stats.attack.type,meleeDamage:stats.damage,regenPerSecond:0,issues:[...economyIssues]};
+ }finally{clear();e.group.position.copy(old.p);Object.assign(e,{hp:old.hp,alive:old.alive,aggro:old.aggro,state:old.state});restoreRest(saved.s);actor.position.copy(saved.p);actor.rotation.y=saved.rotation;inInn=saved.inside;interiorKind=saved.kind;view.yaw=saved.yaw;view.pitch=saved.pitch;view.distance=saved.d;view.targetDistance=saved.td;attack=null;attackCooldown=0;refreshAbilities();squareAtmosphere();}
+}
+export function combatSample(stage='inn',seconds=600){
+ cancelAnimationFrame(frame);const points={inn:[-43.2,-6.5,'inn'],chamber:[120,4,'ruin'],bridge:[163,-140],harbor:[550,28],'marsh approach':[550,490],'south road':[80,160],clearing:[80,320],square:[80,0],tavern:[40,2,'tavern'],forest:[-150,65]};
+ const [x,z,kind]=points[stage];worldSeconds=seconds;inInn=!!kind;interiorKind=kind||'inn';actor.position.set(x,kind?0:playerGround(x,z),z);view.yaw=0;view.pitch=.3;view.distance=18;view.targetDistance=18;squareAtmosphere();updateView(1);squareAtmosphere();renderer.render(scene,camera);return {stage,seconds,calls:renderer.info.render.calls,triangles:renderer.info.render.triangles,terrainError:Math.abs(actor.position.y-(kind?0:playerGround(x,z))),shadows:renderer.shadowMap.enabled};
+}
