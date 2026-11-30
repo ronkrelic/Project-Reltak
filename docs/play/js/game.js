@@ -93,8 +93,7 @@ document.getElementById('tale').textContent='The tale of '+character.name+' the 
 const dismiss=()=>intro.classList.add('dismissed');
 let introTimer;
 const scene=new THREE.Scene();scene.background=new THREE.Color(0x080f22);scene.fog=new THREE.Fog(0x080f22,22,85);
-// Capture diagnostics opt in; normal play keeps the default discardable buffer.
-const renderer=new THREE.WebGLRenderer({antialias:true,preserveDrawingBuffer:new URLSearchParams(location.search).get('capture')==='1'});
+const renderer=new THREE.WebGLRenderer({antialias:true});
 renderer.setClearColor(0x080f22);renderer.outputColorSpace=THREE.SRGBColorSpace;
 renderer.domElement.setAttribute('aria-label','The inn, square and clearing. WASD move, Shift run, click attack, drag orbit, scroll zoom, L save log, Escape title.');
 document.body.prepend(renderer.domElement);
@@ -2438,3 +2437,5 @@ export async function encounterRecoverySmoke(stage='local'){
  }
  return state();
 }
+// Read the returned canvas synchronously, before the browser presents this frame.
+export function captureFrame(){renderer.render(scene,camera);return renderer.domElement;}
