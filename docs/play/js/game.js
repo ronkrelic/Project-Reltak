@@ -11,7 +11,7 @@ import {HUD} from './hud.js';
 
 initCapture();
 const weather={day:-1,events:[],intensity:0,wet:0,phase:'dry'},rainGray=new THREE.Color(0x717e88);
-const economyDiagnostic=['economy','night','weather'].includes(new URLSearchParams(location.search).get('smoke')),economyIssues=[];
+const economyDiagnostic=['economy','night','weather','creatures'].includes(new URLSearchParams(location.search).get('smoke')),economyIssues=[];
 if(economyDiagnostic){
  if(new URLSearchParams(location.search).has('silent')){window.AudioContext=undefined;window.webkitAudioContext=undefined;}
  for(const level of ['warn','error']){const original=console[level].bind(console);console[level]=(...args)=>{economyIssues.push({level,message:args.map(String).join(' ')});original(...args);};}
@@ -288,9 +288,12 @@ function play(name){
  activeAction?.fadeOut(ANIMATION_FADE);next.reset().fadeIn(ANIMATION_FADE).play();activeAction=next;animationName=next.getClip().name;
 }
 function fit(object,height){
+ // SkeletonUtils clones retain bind data, not settled bone world transforms.
+ // Measure only after propagation; otherwise Goblin's 2.948m rig reads 175.758m.
+ object.updateMatrixWorld(true);
  const box=new THREE.Box3().setFromObject(object),size=box.getSize(new THREE.Vector3()),center=box.getCenter(new THREE.Vector3());
  const scale=height/(size.y||1);object.scale.multiplyScalar(scale);
- object.position.set(-center.x*scale,-box.min.y*scale,-center.z*scale);return object;
+ object.position.set(-center.x*scale,-box.min.y*scale,-center.z*scale);object.updateMatrixWorld(true);return object;
 }
 
 // Curated painted maps; pack archives are not vendored. Metres per texture tile.
@@ -642,22 +645,51 @@ async function loadArrowTemplate(){
  try{arrowTemplate=await loader.loadAsync(stats.attack.projectileAsset);}catch(error){log('ASSET','Projectile unavailable: '+stats.attack.projectileAsset);}
 }
 
-// A small forest pair: one instanced primitive silhouette each, no assets or shadows.
+// Shared asset promises/geometry/textures; every actor owns its skeleton and mixer.
+const animalAssets=new Map(),animalActors=[];
+function animalAsset(species){
+ if(!animalAssets.has(species))animalAssets.set(species,loader.loadAsync('assets/characters/animals/glTF/'+species+'.gltf'));
+ return animalAssets.get(species);
+}
+function animalRig(gltf,height,interactive=false){
+ const body=fit(cloneRig(gltf.scene),height),mixer=new THREE.AnimationMixer(body),actions={};
+ const clips={idle:'Idle',graze:'Eating',walk:'Walk',run:'Gallop',attack:'Attack',hit:'Idle_HitReact1',death:'Death'};
+ for(const [state,name] of Object.entries(clips)){const clip=gltf.animations.find(c=>c.name===name);if(clip)actions[state]=mixer.clipAction(clip);}
+ for(const state of ['attack','hit','death'])if(actions[state]){actions[state].setLoop(THREE.LoopOnce,1);actions[state].clampWhenFinished=true;}
+ const materials=[];body.traverse(o=>{if(o.isMesh){o.castShadow=false;o.receiveShadow=false;o.frustumCulled=false;
+ if(!interactive)o.raycast=()=>{};
+ if(interactive)o.material=Array.isArray(o.material)?o.material.map(m=>m.clone()):o.material.clone();
+ materials.push(...(Array.isArray(o.material)?o.material:[o.material]));}});
+ return {body,mixer,actions,materials,activeAction:null,animName:'none'};
+}
+function queueAnimal(a,species,height,parent){
+ a.species=species;a.height=height;a.group=new THREE.Group();parent.add(a.group);animalActors.push(a);
+ a.load=()=>a.loading||(a.loading=animalAsset(species).then(gltf=>{a.rig=animalRig(gltf,height);a.group.add(a.rig.body);playGoblin('idle',a.rig);return a;}).catch(error=>{a.error=String(error);console.error('Wildlife model unavailable',species,error);return a;}));
+ return a;
+}
+function poseAnimal(a,dt,state){
+ const distance=Math.hypot(a.x-actor.position.x,a.z-actor.position.z);a.group.position.set(a.x,terrainHeight(a.x,a.z),a.z);a.group.rotation.y=a.yaw;
+ a.group.visible=distance<130;if(distance<110&&!a.loading)a.load();
+ if(a.rig&&a.group.visible){playGoblin(state,a.rig);a.rig.mixer.update(dt);}
+}
+
+// The original forest pair retains its combat record and movement simulation.
 const WOLF_DATA={name:'wolf',label:'wolf',wolf:true,hp:7,attackBonus:1,defense:11,damage:{count:1,sides:2,bonus:0},model:{height:1.1},ai:{runSpeed:6.2,aggroRadius:10,attackReach:1.6,attackCooldown:3,staggerSeconds:.4}};
 function spawnWolf(x,z,side){
- const group=new THREE.Group(),material=new THREE.MeshStandardMaterial({color:0x85827a,roughness:1}),mesh=new THREE.InstancedMesh(new THREE.BoxGeometry(1,1,1),material,12),o=new THREE.Object3D();
- const parts=[[0,.7,0,.45,.5,1.1],[0,1,.62,.4,.4,.45],[0,.9,.94,.25,.2,.3],[-.15,1.27,.57,.12,.23,.16],[.15,1.27,.57,.12,.23,.16],[0,.82,-.73,.18,.18,.55],[-.16,.25,-.4,.12,.5,.14],[.16,.25,-.4,.12,.5,.14],[-.16,.25,.4,.12,.5,.14],[.16,.25,.4,.12,.5,.14],[-.205,1.06,.8,.035,.05,.04],[.205,1.06,.8,.035,.05,.04]];
- parts.forEach((p,i)=>{o.position.set(...p.slice(0,3));o.scale.set(...p.slice(3));o.updateMatrix();mesh.setMatrixAt(i,o.matrix);mesh.setColorAt(i,new THREE.Color(i>9?0x292822:0x85827a));});mesh.instanceMatrix.needsUpdate=true;mesh.instanceColor.needsUpdate=true;group.add(mesh);outdoor.add(group);
- const e={data:WOLF_DATA,group,materials:[material],mixer:new THREE.AnimationMixer(group),actions:{},activeAction:null,home:{x,z},hp:7,alive:true,aggro:false,state:'idle',rootSeconds:0,attackT:0,attackHit:false,attackCooldown:0,stagger:0,deadClock:null,side,phase:0};enemies.push(e);resetEnemyHome(e);return e;
+ const group=new THREE.Group();outdoor.add(group);
+ const e={data:WOLF_DATA,group,materials:[],mixer:new THREE.AnimationMixer(group),actions:{},activeAction:null,home:{x,z},hp:7,alive:true,aggro:false,state:'idle',rootSeconds:0,attackT:0,attackHit:false,attackCooldown:0,stagger:0,deadClock:null,side,phase:0};
+ e.visualReady=animalAsset('Wolf').then(gltf=>{const rig=animalRig(gltf,WOLF_DATA.model.height,true);Object.assign(e,rig);group.add(rig.body);playGoblin(e.alive?'idle':'death',e);return e;});
+ enemies.push(e);resetEnemyHome(e);return e;
 }
 function updateWolf(dt,e){
  if(playerDead){resetEnemyHome(e);return;}const p=e.group.position,dx=actor.position.x-p.x,dz=actor.position.z-p.z,d=Math.hypot(dx,dz),home=Math.hypot(p.x-e.home.x,p.z-e.home.z);
  if(d>55||home>40){resetEnemyHome(e);return;}
- if(!e.aggro){if(d>10)return;for(const ally of enemies)if(ally.data.wolf&&ally.alive&&ally.group.position.distanceTo(p)<18)ally.aggro=true;log('COMBAT','The wolves stir.');}
+ if(!e.aggro){if(d>10){playGoblin('idle',e);return;}for(const ally of enemies)if(ally.data.wolf&&ally.alive&&ally.group.position.distanceTo(p)<18)ally.aggro=true;log('COMBAT','The wolves stir.');}
  e.phase+=dt;e.attackCooldown=Math.max(0,e.attackCooldown-dt);if(e.rootSeconds>0)return;
  if(e.stagger>0){e.stagger=Math.max(0,e.stagger-dt);return;}
  const circling=d<6&&e.attackCooldown>0;e.state=circling?'circle':'dart';
- if(d<=1.6&&e.attackCooldown<=0){const result=resolveAttack(e.data,stats);if(result.hit)damagePlayer(Math.min(2,result.damage),result.crit);e.attackCooldown=3;log('COMBAT','A wolf darts and circles.');return;}
+ e.visualAttack=Math.max(0,(e.visualAttack||0)-dt);if(e.visualAttack===0)playGoblin(circling?'walk':'run',e);
+ if(d<=1.6&&e.attackCooldown<=0){const result=resolveAttack(e.data,stats);if(result.hit)damagePlayer(Math.min(2,result.damage),result.crit);e.attackCooldown=3;e.visualAttack=.55;playGoblin('attack',e);log('COMBAT','A wolf darts and circles.');return;}
  const yaw=Math.atan2(dx,dz)+(circling?e.side*(Math.PI/2+(d<3? .3:-.3)):0),speed=circling?2.2:6.2,step=Math.min(speed*dt,circling?speed*dt:Math.max(0,d-1.3)),x=p.x+Math.sin(yaw)*step,z=p.z+Math.cos(yaw)*step;
  if(townDistance(x,z)>=TOWN_SAFE_RADIUS&&terrainHeight(x,z)>-.65&&Math.hypot(x-e.home.x,z-e.home.z)<=40)p.set(x,terrainHeight(x,z),z);else resetEnemyHome(e);e.group.rotation.y=Math.atan2(dx,dz);
 }
@@ -946,7 +978,7 @@ export const ready=(async()=>{
  play('Idle_A');
  await Promise.all([equipWeapon(),loadArrowTemplate(),innReady,squareReady]);
  goblin=spawnGoblin(goblinGltf);
- spawnWolf(-150,65,-1);spawnWolf(-156,70,1);
+ await Promise.all([spawnWolf(-150,65,-1).visualReady,spawnWolf(-156,70,1).visualReady]);
  spawnGoblin(goblinGltf,CREATURES.AshSlinger,{x:91,z:327});
  for(const spawn of NEAR_SPAWNS){if(terrainHeight(spawn.x,spawn.z)>-.65&&pathDistance(spawn.x,spawn.z)>6)spawnGoblin(goblinGltf,goblinData,spawn);}
  introTimer=setTimeout(dismiss,INTRO_SECONDS*1000);
@@ -1532,20 +1564,35 @@ const deerParts=[];
 function wildlifeBatch(geometry,material,count){const m=new THREE.InstancedMesh(geometry,material,count);m.raycast=()=>{};m.frustumCulled=false;wildlifeRoot.add(m);return m;}
 const deerMesh=wildlifeBatch(new THREE.BoxGeometry(1,1,1),deerMaterial,6*11);
 const antlerMesh=wildlifeBatch(new THREE.CylinderGeometry(.025,.04,1,4),new THREE.MeshStandardMaterial({color:0xc4b18b,roughness:1}),3*6);
+// Retained only as hidden diagnostic support for environmentSmoke's matrix probe.
+ deerMesh.visible=false;antlerMesh.visible=false;
 const birdMesh=wildlifeBatch(new THREE.ConeGeometry(1,1,3),new THREE.MeshStandardMaterial({color:0x535f5a,roughness:1}),18*3);
 const herd=Array.from({length:6},(_,i)=>({x:i<3?35-i*17:124+(i-3)*18,z:292+i*13,yaw:i,phase:i*1.7,scared:0,moved:0}));
+herd.forEach((d,i)=>queueAnimal(d,i%2===0?'Stag':'Deer',i%2===0?1.85:1.6,wildlifeRoot));
+// Transient ambient meadow animals: no collision, targets, names, drops or save fields.
+const meadowAnimals=[['Fox',.65,-92,195],['Horse',2.05,-85,130],['Horse_White',2.05,-100,134],['Husky',.9,-62,116],['ShibaInu',.7,-67,121],['Cow',1.65,-115,142],['Bull',1.7,-126,150],['Donkey',1.65,-103,168],['Alpaca',1.65,-82,173]].map(([species,height,x,z],i)=>queueAnimal({x,z,homeX:x,homeZ:z,yaw:i,phase:i*1.7,scared:0},species,height,wildlifeRoot));
+function advanceMeadowAnimals(dt){for(const a of meadowAnimals){
+ const distance=inInn?Infinity:Math.hypot(a.x-actor.position.x,a.z-actor.position.z),timid=a.species==='Fox';
+ if(timid&&distance<10)a.scared=4;else a.scared=Math.max(0,a.scared-dt);
+ const grazing=!a.scared&&Math.sin(wildlifeTime*.22+a.phase)>.12,speed=grazing?0:a.scared?3.5:.55;
+ if(a.scared)a.yaw=Math.atan2(a.x-actor.position.x,a.z-actor.position.z);else a.yaw+=Math.sin(wildlifeTime*.13+a.phase)*dt*.23;
+ const nx=a.x+Math.sin(a.yaw)*speed*dt,nz=a.z+Math.cos(a.yaw)*speed*dt;
+ if(Math.hypot(nx-a.homeX,nz-a.homeZ)<18&&terrainHeight(nx,nz)>1&&riverDistance(nx,nz)>32&&pathDistance(nx,nz)>7&&townDistance(nx,nz)>55){a.x=nx;a.z=nz;}else a.yaw+=Math.PI*.65;
+ poseAnimal(a,dt,grazing?'graze':a.scared?'run':'walk');
+}}
 let wildlifeTime=0;
 const wildlifeStats={roadViolations:0,townViolations:0,birdClearance:Infinity};
 const wildlifePose=new THREE.Object3D(),wildlifeRootPose=new THREE.Object3D();
 function wildPart(mesh,index,x,y,z,sx,sy,sz,rx=0,rz=0){wildlifePose.position.set(x,y,z);wildlifePose.scale.set(sx,sy,sz);wildlifePose.rotation.set(rx,0,rz);wildlifePose.updateMatrix();mesh.setMatrixAt(index,new THREE.Matrix4().multiplyMatrices(wildlifeRootPose.matrix,wildlifePose.matrix));}
 function deerAllowed(x,z){return x>-170&&x<270&&z>245&&z<550&&townDistance(x,z)>120&&pathDistance(x,z)>10&&terrainHeight(x,z)>1&&riverDistance(x,z)>32;}
-function advanceWildlife(dt){wildlifeTime+=dt;let antler=0;
+function advanceWildlife(dt){wildlifeTime+=dt;advanceMeadowAnimals(dt);let antler=0;
  for(let i=0;i<herd.length;i++){const d=herd[i],threat=enemies.filter(e=>e.data.wolf&&e.alive&&e.aggro).map(e=>e.group.position).concat([actor.position]).sort((a,b)=>Math.hypot(d.x-a.x,d.z-a.z)-Math.hypot(d.x-b.x,d.z-b.z))[0],distance=inInn?Infinity:Math.hypot(d.x-threat.x,d.z-threat.z);if(distance<18)d.scared=6;else d.scared=Math.max(0,d.scared-dt);
  const fleeing=d.scared>0,grazing=!fleeing&&Math.sin(wildlifeTime*.22+d.phase)>.12;
  if(fleeing&&distance<25)d.yaw=Math.atan2(d.x-threat.x,d.z-threat.z);else d.yaw+=Math.sin(wildlifeTime*.13+d.phase)*dt*.23;
  const speed=grazing?0:fleeing?4.2:.65,nx=d.x+Math.sin(d.yaw)*speed*dt,nz=d.z+Math.cos(d.yaw)*speed*dt;
  if(deerAllowed(nx,nz)){d.moved+=Math.hypot(nx-d.x,nz-d.z);d.x=nx;d.z=nz;}else d.yaw+=Math.PI*.65;
  if(pathDistance(d.x,d.z)<=10)wildlifeStats.roadViolations++;if(townDistance(d.x,d.z)<=120)wildlifeStats.townViolations++;
+ poseAnimal(d,dt,grazing?'graze':fleeing?'run':'walk');
  wildlifeRootPose.position.set(d.x,terrainHeight(d.x,d.z),d.z);wildlifeRootPose.rotation.set(0,d.yaw,0);wildlifeRootPose.updateMatrix();let k=i*11;
  wildPart(deerMesh,k++,0,1.1,0,.65,.72,1.35);wildPart(deerMesh,k++,0,grazing?.85:1.55,.72,.30,.8,.30,grazing?1.0:.3);wildPart(deerMesh,k++,0,grazing?.55:1.94,grazing?1.12:.95,.35,.34,.55);
  for(const x of [-.22,.22])for(const z of [-.48,.48])wildPart(deerMesh,k++,x,.42,z,.12,.84,.13,Math.sin(wildlifeTime*(fleeing?12:5)+z*4+x*5)* (speed? .35:0));
@@ -1562,7 +1609,7 @@ function advanceWildlife(dt){wildlifeTime+=dt;let antler=0;
  for(const m of [deerMesh,antlerMesh,birdMesh])m.instanceMatrix.needsUpdate=true;
 }
 advanceWildlife(0);
-export function wildlifeReport(){return {herd:herd.map(d=>({...d,ground:terrainHeight(d.x,d.z),roadDistance:pathDistance(d.x,d.z),townDistance:townDistance(d.x,d.z)})),birds:18,flocks:3,fleeRadius:18,calmSeconds:6,stats:{...wildlifeStats},renderables:3,instances:138,rayHits:new THREE.Raycaster(new THREE.Vector3(0,100,0),new THREE.Vector3(0,-1,0)).intersectObject(wildlifeRoot,true).length};}
+export function wildlifeReport(){return {herd:herd.map(d=>({x:d.x,z:d.z,yaw:d.yaw,phase:d.phase,scared:d.scared,moved:d.moved,ground:terrainHeight(d.x,d.z),roadDistance:pathDistance(d.x,d.z),townDistance:townDistance(d.x,d.z)})),birds:18,flocks:3,fleeRadius:18,calmSeconds:6,stats:{...wildlifeStats},renderables:3,instances:138,rayHits:new THREE.Raycaster(new THREE.Vector3(0,100,0),new THREE.Vector3(0,-1,0)).intersectObject(wildlifeRoot,true).length};}
 
 // Independent quiet buses share only the interaction-unlocked audio context.
 let ambience=null,ambientClock=0,chirpWait=4;
@@ -2320,4 +2367,39 @@ export async function rainShoreStage({seconds=430,distance=18,inside=false,gift=
  worldSeconds=seconds;weather.day=worldDawns;weather.events=[{start:400,steady:120,end:560}];view.distance=distance;view.targetDistance=distance;view.yaw=0;view.pitch=distance<1?.05:.65;
  if(gift){const w=makeWashup(gift,573,76,()=>.1);washups.push(w);if(gift==='bottle'){w.reward=2;w.note=0;}actor.position.x+=1;}
  advanceRain(.05);advanceSurvival(0);squareAtmosphere();updateView(1);renderer.render(scene,camera);return {gold,...rainShoreReport()};
+}
+
+// Opt-in unsaved rig diagnostics. Never entered during ordinary play.
+export async function creatureRigReport(){
+ await ready;await Promise.all(animalActors.map(a=>a.load()));scene.updateMatrixWorld(true);
+ const size=body=>{body.updateMatrixWorld(true);return new THREE.Box3().setFromObject(body,true).getSize(new THREE.Vector3()).y;};
+ return {save:{key:SAVE_KEY,version:SAVE_VERSION,continued:!!continuedRest,valid:!!readRest()},shadows:renderer.shadowMap.enabled,
+ enemies:enemies.map(e=>({kind:e.data.wolf?'Wolf':e.data.ranged?'marauder':'goblin',configured:e.data.model.height,height:size(e.body||e.group.children[0]),scale:(e.body||e.group.children[0]).scale.toArray(),clips:Object.fromEntries(Object.entries(e.actions).map(([k,a])=>[k,a.getClip().name])),active:e.animName})),
+ animals:animalActors.map(a=>({species:a.species,configured:a.height,height:a.rig?size(a.rig.body):null,error:a.error||null,position:[a.x,a.z],ground:terrainHeight(a.x,a.z),clips:a.rig?Object.fromEntries(Object.entries(a.rig.actions).map(([k,v])=>[k,v.getClip().name])):{}})),issues:[...economyIssues]};
+}
+export async function creatureRigStage(species='goblin',distance=18){
+ await creatureRigReport();cancelAnimationFrame(frame);dismiss();playerDead=false;resting=false;inInn=false;inSquare=false;worldSeconds=600;
+ const e=enemies.find(e=>(species==='Wolf'?e.data.wolf:species==='marauder'?e.data.ranged:species==='goblin'?!e.data.wolf&&!e.data.ranged:false));
+ const a=animalActors.find(a=>a.species===species),p=e?.group.position||new THREE.Vector3(a.x,terrainHeight(a.x,a.z),a.z);
+ actor.position.set(p.x,p.y,p.z+5);view.anchor.copy(actor.position).y+=CAMERA_HEAD_HEIGHT;view.distance=distance;view.targetDistance=distance;view.yaw=0;view.pitch=distance<1?.08:.65;
+ if(e){playGoblin('idle',e);e.mixer.update(.05);}if(a){a.group.visible=true;poseAnimal(a,.05,'idle');}
+ squareAtmosphere();updateView(1);updateEnemyPlates();renderer.render(scene,camera);
+ return {species,distance,drawCalls:renderer.info.render.calls,triangles:renderer.info.render.triangles,...await creatureRigReport()};
+}
+export async function creatureAnimationSmoke(){
+ await creatureRigReport();cancelAnimationFrame(frame);const rows=[];
+ for(const e of [...enemies,...animalActors.map(a=>a.rig)]){
+ const root=e.body||e.group.children[0],bones=[];root.traverse(o=>{if(o.isBone)bones.push(o);});
+ for(const key of Object.keys(e.actions)){e.activeAction?.stop();e.activeAction=null;playGoblin(key,e);e.mixer.update(.08);const before=bones.flatMap(b=>b.position.toArray().concat(b.quaternion.toArray()));e.mixer.update(.17);const after=bones.flatMap(b=>b.position.toArray().concat(b.quaternion.toArray()));rows.push({clip:e.actions[key].getClip().name,advanced:e.actions[key].time>0,posed:after.some((v,i)=>Math.abs(v-before[i])>1e-6),finite:after.every(Number.isFinite)});}
+ e.activeAction?.stop();e.activeAction=null;playGoblin('idle',e);e.mixer.update(.05);
+ }
+ return {rows,issues:[...economyIssues]};
+}
+if(new URLSearchParams(location.search).get('smoke')==='creatures'){
+ document.addEventListener('reltak-creature-audit',async()=>{
+ const el=document.getElementById('creature-audit');if(!el)return;
+ try{const command=el.getAttribute('data-command'),species=el.getAttribute('data-species')||'goblin',distance=Number(el.getAttribute('data-distance')||18);
+ const result=command==='stage'?await creatureRigStage(species,distance):command==='animation'?await creatureAnimationSmoke():command==='wolf'?wolfSmoke():command==='plates'?plateSmoke():command==='bounty'?bountySmoke():command==='rain'?await rainShoreSmoke():command==='environment'?environmentSmoke():command==='save'?survivalInitialRest():await creatureRigReport();el.textContent=JSON.stringify(result);
+ }catch(error){el.textContent=JSON.stringify({error:String(error)});}
+ });
 }
