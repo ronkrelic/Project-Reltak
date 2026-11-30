@@ -11,7 +11,7 @@ import {HUD} from './hud.js';
 
 initCapture();
 const weather={day:-1,events:[],intensity:0,wet:0,phase:'dry'},rainGray=new THREE.Color(0x717e88);
-const economyDiagnostic=['economy','night','weather','creatures','recovery'].includes(new URLSearchParams(location.search).get('smoke')),economyIssues=[];
+const economyDiagnostic=['economy','night','weather','creatures','recovery','quest'].includes(new URLSearchParams(location.search).get('smoke')),economyIssues=[];
 if(economyDiagnostic){
  if(new URLSearchParams(location.search).has('silent')){window.AudioContext=undefined;window.webkitAudioContext=undefined;}
  for(const level of ['warn','error']){const original=console[level].bind(console);console[level]=(...args)=>{economyIssues.push({level,message:args.map(String).join(' ')});original(...args);};}
@@ -244,6 +244,7 @@ function beginDistantFlight(){
 const omenHistory=[];
 function advanceDistant(dt){
  if(inInn){perchShape.visible=false;skyShape.visible=false;return;}
+ if(advanceWesternSighting(dt))return;
  const s=omenState;s.perchWait-=dt;s.flightWait-=dt;s.cryWait-=dt;
  if(s.perchWait<=0){s.perch=!s.perch;s.perchWait=omenRange(...(s.perch?[35,85]:[95,210]));omenHistory.push({event:s.perch?'perch on':'perch off'});if(s.perch&&omenRandom()<.28)distantCall();}
  perchShape.visible=s.perch&&actor.position.distanceTo(perchShape.position)>460;
@@ -530,7 +531,7 @@ const squareReady=Promise.all([['barrel_large',-8,4,1.1],['barrel_small_stack',8
 const morning=new THREE.DirectionalLight(0xffcb91,3);morning.position.set(55,12,-25);morning.target.position.set(80,0,0);scene.add(morning,morning.target);
 renderer.shadowMap.enabled=false;renderer.shadowMap.type=THREE.PCFShadowMap;morning.castShadow=true;
 morning.shadow.mapSize.set(1024,1024);Object.assign(morning.shadow.camera,{left:-28,right:28,top:28,bottom:-28,near:1,far:90});morning.shadow.bias=-.0005;morning.shadow.normalBias=.03;morning.shadow.radius=3;
-function squareEnter(){const d=townDoors.find(d=>d.kind===interiorKind);doorFade();inInn=false;inSquare=false;actor.position.set(d.arrival[0],terrainHeight(...d.arrival),d.arrival[1]);view.anchor.copy(actor.position).y+=CAMERA_HEAD_HEIGHT;log('SESSION','Outside.');}
+function squareEnter(){const from=interiorKind;const d=townDoors.find(d=>d.kind===interiorKind);doorFade();inInn=false;inSquare=false;actor.position.set(d.arrival[0],terrainHeight(...d.arrival),d.arrival[1]);view.anchor.copy(actor.position).y+=CAMERA_HEAD_HEIGHT;log('SESSION','Outside.');if(from==='ruin'&&westernQuest.stage==='asked'){westernQuest.stage='waiting';log('STONE',westernAnswer);}} 
 function squareAtmosphere(){
  outdoor.visible=!inInn;squareRoot.visible=!inInn;morning.visible=!inInn;moon.visible=inInn;moonlight.visible=inInn;
  innRoot.visible=inInn&&interiorKind==='inn';tavernRoot.visible=inInn&&interiorKind==='tavern';ruinRoom.visible=inInn&&interiorKind==='ruin';
@@ -2450,7 +2451,7 @@ const ruinFragments=[
 ];
 const ruinRead=new Set();let ruinPulse=0,ruinHum=null,ruinAttention=0;
 function nearRuinFeature(){if(!inInn||interiorKind!=='ruin'||playerDead||resting)return null;return ruinFragments.filter(f=>Math.hypot(actor.position.x-120-f.x,actor.position.z-f.z)<2.7).sort((a,b)=>Math.hypot(actor.position.x-120-a.x,actor.position.z-a.z)-Math.hypot(actor.position.x-120-b.x,actor.position.z-b.z))[0]||null;}
-function examineRuin(){const f=nearRuinFeature();if(!f)return false;ruinRead.add(ruinFragments.indexOf(f));ruinPulse=1;if(f===ruinFragments[4])westernQuest.stage='asked';log('STONE',f.text);return f.text;}
+function examineRuin(){const f=nearRuinFeature();if(!f)return false;ruinRead.add(ruinFragments.indexOf(f));ruinPulse=1;if(f===ruinFragments[4]&&!['waiting','flying','complete'].includes(westernQuest.stage))westernQuest.stage='asked';log('STONE',f.text);return f.text;}
 const ruinButton=supplyButton('Examine · E',examineRuin);
 ruinButton.hidden=true;
 window.addEventListener('keydown',e=>{if(e.code==='KeyE'&&!e.repeat&&!/INPUT|TEXTAREA/.test(e.target.tagName)&&nearRuinFeature()){e.preventDefault();examineRuin();}});
@@ -2475,13 +2476,15 @@ export function ruinAnswerReport(){return {fragments:ruinFragments.map((f,i)=>({
 export function ruinAnswerSmoke(){const saved={p:actor.position.clone(),inside:inInn,kind:interiorKind,d:view.distance,td:view.targetDistance,read:[...ruinRead],pulse:ruinPulse},rows=[];try{for(const d of [18,0]){inInn=true;interiorKind='ruin';view.distance=d;view.targetDistance=d;for(const f of ruinFragments){actor.position.set(120+f.x,0,f.z);advanceRuinAnswers(0);updateView(1);const before=ruinRead.size;window.dispatchEvent(new KeyboardEvent('keydown',{code:'KeyE',bubbles:true}));rows.push({cameraDistance:d,feature:f.feature,before,after:ruinRead.size,...ruinAnswerReport()});}}inInn=false;actor.position.set(80,0,0);advanceRuinAnswers(0);return {rows,far:ruinAnswerReport(),saveVersion:SAVE_VERSION};}finally{actor.position.copy(saved.p);inInn=saved.inside;interiorKind=saved.kind;view.distance=saved.d;view.targetDistance=saved.td;ruinRead.clear();saved.read.forEach(i=>ruinRead.add(i));ruinPulse=saved.pulse;advanceRuinAnswers(0);squareAtmosphere();updateView(1);}}
 
 // First arc, working stage: the board and the asking. Session-only, never in restState.
-const westernQuest={stage:'unread'};
+const westernQuest={stage:'unread',flight:null,starts:0,cries:0,minimum:Infinity};
+const westernAnswer='beyond the stone, the northern ridge waits. look up.';
+const westernEcho='the stone has been asked. the ridge keeps watch.';
 const westernNotice='west, the ruin keeps its silence. ask the stone at its heart.';
 const westernPosting=document.createElement('p');
 westernPosting.textContent=westernNotice;westernPosting.style.cssText='font-style:italic;opacity:.72';
 boardPanel.append(westernPosting);
 function readWesternNotice(){if(westernQuest.stage==='unread')westernQuest.stage='heard';}
-export function firstQuestReport(){return {stage:westernQuest.stage,notice:westernNotice,sessionLocal:true,saveVersion:SAVE_VERSION,sightingImplemented:false};}
+export function firstQuestReport(){return {stage:westernQuest.stage,notice:westernNotice,sessionLocal:true,saveVersion:SAVE_VERSION,sightingImplemented:true,starts:westernQuest.starts,cries:westernQuest.cries,minimum:westernQuest.minimum,flight:westernQuest.flight?{t:westernQuest.flight.t,duration:westernQuest.flight.duration}:null,position:skyShape.position.toArray(),visible:skyShape.visible};}
 export function firstQuestSmoke(){
  const saved={p:actor.position.clone(),inside:inInn,kind:interiorKind,dead:playerDead,stage:westernQuest.stage,read:[...ruinRead],pulse:ruinPulse,panel:boardPanel.style.display,d:view.distance,td:view.targetDistance},rows=[];
  try{
@@ -2496,4 +2499,68 @@ export function firstQuestSmoke(){
   const before=westernQuest.stage;inInn=false;actor.position.set(83,terrainHeight(83,8),8);economyInteract();
   return {rows,outOfOrder:{before,after:westernQuest.stage},...firstQuestReport()};
  }finally{actor.position.copy(saved.p);inInn=saved.inside;interiorKind=saved.kind;playerDead=saved.dead;westernQuest.stage=saved.stage;ruinRead.clear();saved.read.forEach(i=>ruinRead.add(i));ruinPulse=saved.pulse;boardPanel.style.display=saved.panel;view.distance=saved.d;view.targetDistance=saved.td;updateView(1);}
+}
+
+// A world-space answer. It waits for a clear northern sightline rather than steering the camera.
+function westernPath(){const a=perchShape.position.clone(),b=a.clone().add(new THREE.Vector3(360,150,0));return {a,b};}
+function westernVisible(p){
+ const q=p.clone().project(camera);
+ if(q.z<=-1||q.z>=1||Math.abs(q.x)>.78||Math.abs(q.y)>.72||camera.position.distanceTo(p)>scene.fog.far-80)return false;
+ for(let i=1;i<80;i++){const t=i/80,x=THREE.MathUtils.lerp(camera.position.x,p.x,t),z=THREE.MathUtils.lerp(camera.position.z,p.z,t),y=THREE.MathUtils.lerp(camera.position.y,p.y,t);if(y<terrainHeight(x,z)+3)return false;}
+ return true;
+}
+function finishWesternSighting(){
+ westernQuest.stage='complete';westernQuest.flight=null;skyShape.visible=false;
+ westernPosting.textContent=westernEcho;omenState.flight=null;omenState.flightWait=omenRange(180,360);omenState.cryWait=omenRange(420,780);
+}
+function advanceWesternSighting(dt){
+ const q=westernQuest;if(!['waiting','flying'].includes(q.stage))return false;
+ if(playerDead||resting)return true;
+ if(q.stage==='waiting'){
+  const {a,b}=westernPath(),mid=a.clone().lerp(b,.5);
+  perchShape.visible=actor.position.distanceTo(a)>460;skyShape.visible=false;
+  if(weather.intensity>.1||Math.hypot(actor.position.x+449,actor.position.z-20)>100||
+   segmentDistance(actor.position.x,actor.position.z,[a.x,a.z],[b.x,b.z])<500||
+   ![a,mid,b].every(westernVisible))return true;
+  omenState.flight=null;q.stage='flying';q.starts++;q.flight={a,b,t:0,duration:settings.reduceMotion?64:44};
+  if(distantCall())q.cries++;
+ }
+ const f=q.flight;f.t+=dt;perchShape.visible=false;
+ skyShape.position.lerpVectors(f.a,f.b,Math.min(1,f.t/f.duration));skyShape.rotation.y=Math.atan2(f.b.x-f.a.x,f.b.z-f.a.z);
+ const clearance=actor.position.distanceTo(skyShape.position)-40;q.minimum=Math.min(q.minimum,clearance);
+ skyShape.visible=clearance>460;
+ if(clearance<=460||f.t>=f.duration)finishWesternSighting();
+ return true;
+}
+// Explicit opt-in browser audits, following the existing creature audit pattern. No save writes.
+if(new URLSearchParams(location.search).get('smoke')==='quest'){
+ document.addEventListener('reltak-quest-audit',async()=>{
+  const el=document.getElementById('quest-audit');if(!el)return;await ready;
+  try{
+   const command=el.dataset.command||'report';
+   let result;
+   if(command==='stages')result=firstQuestSmoke();
+   else if(command==='bounty')result=bountySmoke();
+   else if(command==='rain')result=await rainShoreSmoke();
+   else if(command==='survival')result=await survivalSmoke();
+   else if(command==='wolf')result=wolfSmoke();
+   else if(command==='goblins')result=gameplaySmoke();
+   else if(command==='continue')result=survivalInitialRest();
+   else if(command==='look'){
+    cancelAnimationFrame(frame);playerDead=false;resting=false;worldSeconds=650;
+    view.distance=Number(el.dataset.distance||18);view.targetDistance=view.distance;
+    westernQuest.stage='unread';westernQuest.flight=null;westernQuest.starts=0;westernQuest.cries=0;westernQuest.minimum=Infinity;
+    inInn=false;actor.position.set(83,terrainHeight(83,8),8);economyInteract();
+    const heard=westernQuest.stage;enterInterior('ruin');actor.position.set(120,0,1.8);examineRuin();const asked=westernQuest.stage;
+    squareEnter();squareAtmosphere();
+    const {a,b}=westernPath(),mid=a.clone().lerp(b,.5),dir=mid.clone().sub(actor.position.clone().add(new THREE.Vector3(0,CAMERA_HEAD_HEIGHT,0))).normalize();
+    view.yaw=Math.atan2(-dir.x,-dir.z);view.pitch=-Math.asin(dir.y);updateView(1);camera.updateMatrixWorld(true);
+    const projected=[a,mid,b].map(p=>({point:p.toArray(),screen:p.clone().project(camera).toArray(),clear:westernVisible(p)}));
+    advanceDistant(.01);squareAtmosphere();renderer.render(scene,camera);
+    result={heard,asked,projected,camera:{distance:view.distance,pitch:view.pitch,yaw:view.yaw},...firstQuestReport(),issues:[...economyIssues]};
+   }else if(command==='step'){advanceDistant(Number(el.dataset.seconds||1));squareAtmosphere();renderer.render(scene,camera);result=firstQuestReport();}
+   else result={...firstQuestReport(),snapshot:snapshot(),issues:[...economyIssues]};
+   el.textContent=JSON.stringify(result);
+  }catch(error){el.textContent=JSON.stringify({error:String(error)});}
+ });
 }
