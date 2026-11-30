@@ -637,6 +637,38 @@ async function loadArrowTemplate(){
  if(!stats.attack.projectileAsset)return;
  try{arrowTemplate=await loader.loadAsync(stats.attack.projectileAsset);}catch(error){log('ASSET','Projectile unavailable: '+stats.attack.projectileAsset);}
 }
+
+// A small forest pair: one instanced primitive silhouette each, no assets or shadows.
+const WOLF_DATA={name:'wolf',label:'wolf',wolf:true,hp:7,attackBonus:1,defense:11,damage:{count:1,sides:2,bonus:0},model:{height:1.1},ai:{runSpeed:6.2,aggroRadius:10,attackReach:1.6,attackCooldown:3,staggerSeconds:.4}};
+function spawnWolf(x,z,side){
+ const group=new THREE.Group(),material=new THREE.MeshStandardMaterial({color:0x85827a,roughness:1}),mesh=new THREE.InstancedMesh(new THREE.BoxGeometry(1,1,1),material,12),o=new THREE.Object3D();
+ const parts=[[0,.7,0,.45,.5,1.1],[0,1,.62,.4,.4,.45],[0,.9,.94,.25,.2,.3],[-.15,1.27,.57,.12,.23,.16],[.15,1.27,.57,.12,.23,.16],[0,.82,-.73,.18,.18,.55],[-.16,.25,-.4,.12,.5,.14],[.16,.25,-.4,.12,.5,.14],[-.16,.25,.4,.12,.5,.14],[.16,.25,.4,.12,.5,.14],[-.205,1.06,.8,.035,.05,.04],[.205,1.06,.8,.035,.05,.04]];
+ parts.forEach((p,i)=>{o.position.set(...p.slice(0,3));o.scale.set(...p.slice(3));o.updateMatrix();mesh.setMatrixAt(i,o.matrix);mesh.setColorAt(i,new THREE.Color(i>9?0x292822:0x85827a));});mesh.instanceMatrix.needsUpdate=true;mesh.instanceColor.needsUpdate=true;group.add(mesh);outdoor.add(group);
+ const e={data:WOLF_DATA,group,materials:[material],mixer:new THREE.AnimationMixer(group),actions:{},activeAction:null,home:{x,z},hp:7,alive:true,aggro:false,state:'idle',rootSeconds:0,attackT:0,attackHit:false,attackCooldown:0,stagger:0,deadClock:null,side,phase:0};enemies.push(e);resetEnemyHome(e);return e;
+}
+function updateWolf(dt,e){
+ if(playerDead){resetEnemyHome(e);return;}const p=e.group.position,dx=actor.position.x-p.x,dz=actor.position.z-p.z,d=Math.hypot(dx,dz),home=Math.hypot(p.x-e.home.x,p.z-e.home.z);
+ if(d>55||home>40){resetEnemyHome(e);return;}
+ if(!e.aggro){if(d>10)return;for(const ally of enemies)if(ally.data.wolf&&ally.alive&&ally.group.position.distanceTo(p)<18)ally.aggro=true;log('COMBAT','The wolves stir.');}
+ e.phase+=dt;e.attackCooldown=Math.max(0,e.attackCooldown-dt);if(e.rootSeconds>0)return;
+ if(e.stagger>0){e.stagger=Math.max(0,e.stagger-dt);return;}
+ const circling=d<6&&e.attackCooldown>0;e.state=circling?'circle':'dart';
+ if(d<=1.6&&e.attackCooldown<=0){const result=resolveAttack(e.data,stats);if(result.hit)damagePlayer(Math.min(2,result.damage),result.crit);e.attackCooldown=3;log('COMBAT','A wolf darts and circles.');return;}
+ const yaw=Math.atan2(dx,dz)+(circling?e.side*(Math.PI/2+(d<3? .3:-.3)):0),speed=circling?2.2:6.2,step=Math.min(speed*dt,circling?speed*dt:Math.max(0,d-1.3)),x=p.x+Math.sin(yaw)*step,z=p.z+Math.cos(yaw)*step;
+ if(townDistance(x,z)>=TOWN_SAFE_RADIUS&&terrainHeight(x,z)>-.65&&Math.hypot(x-e.home.x,z-e.home.z)<=40)p.set(x,terrainHeight(x,z),z);else resetEnemyHome(e);e.group.rotation.y=Math.atan2(dx,dz);
+}
+export function wolfSmoke(){
+ cancelAnimationFrame(frame);const saved={s:restState(),p:actor.position.clone(),inside:inInn,kind:interiorKind},pair=enemies.filter(e=>e.data.wolf),out={spawns:pair.map(e=>({home:e.home,count:pair.length,hp:e.hp,terrainError:e.group.position.y-terrainHeight(e.group.position.x,e.group.position.z),townDistance:townDistance(e.home.x,e.home.z)}))};
+ try{inInn=false;inSquare=false;playerDead=false;playerHP=stats.hp;for(const e of pair)resetEnemyHome(e);actor.position.set(pair[0].home.x+10.1,terrainHeight(pair[0].home.x+10.1,pair[0].home.z),pair[0].home.z);updateGoblin(0,pair[0]);out.outsideAggro=pair.map(e=>e.aggro);actor.position.x-=.2;updateGoblin(0,pair[0]);out.insideAggro=pair.map(e=>e.aggro);out.behavior=[];
+ for(let i=0;i<60;i++){for(const e of pair)updateGoblin(.05,e);if(i%10===0)out.behavior.push(pair.map(e=>({state:e.state,position:e.group.position.toArray(),cooldown:e.attackCooldown})));}out.hpAfter=playerHP;
+ actor.position.set(80,terrainHeight(80,39),39);for(const e of pair)updateGoblin(.05,e);out.sanctuary=pair.every(e=>!e.aggro&&townDistance(e.group.position.x,e.group.position.z)>=40);
+ const e=pair[0],before={gold,beads:roughBeads,bounty:bounty.kills,loot:lootPickups.length};killGoblin(e);out.drops={before,after:{gold,beads:roughBeads,bounty:bounty.kills,loot:lootPickups.length}};updateGoblin(29.99,e);out.deadBefore=!e.alive;updateGoblin(.02,e);out.aliveAfter=e.alive;
+ killGoblin(e);advanceWorldTime(DAY_SECONDS);out.dawnDoesNotRespawn=!e.alive;updateGoblin(30.01,e);out.timerAfterDawn=e.alive;
+ const deer=herd[0],dp=pair[0].group.position.clone();pair[0].group.position.set(deer.x-5,terrainHeight(deer.x-5,deer.z),deer.z);pair[0].aggro=true;inInn=false;actor.position.set(-700,terrainHeight(-700,-700),-700);advanceWildlife(.05);out.deerScared=deer.scared;pair[0].group.position.copy(dp);
+ out.issues=[...economyIssues];return out;
+ }finally{for(const e of pair){e.hp=7;e.alive=true;e.deadClock=null;for(const m of e.materials)m.opacity=1;resetEnemyHome(e);}restoreRest(saved.s);actor.position.copy(saved.p);inInn=saved.inside;interiorKind=saved.kind;squareAtmosphere();}
+}
+
 function spawnGoblin(gltf,data=goblinData,spawn=GOBLIN_SPAWN){
  const goblinData=data;
  const group=new THREE.Group();
@@ -780,7 +812,7 @@ function damageGoblin(amount,crit,goblin){
  playGoblin('hit',goblin);
 }
 function killGoblin(goblin){
- if(!goblin.alive)return;dropGoblinLoot(goblin);bountyKill();
+ if(!goblin.alive)return;if(!goblin.data.wolf){dropGoblinLoot(goblin);bountyKill();}
  goblin.alive=false;goblin.state='dead';goblin.deadClock=0;goblin.rootSeconds=0;
  if(enemies.every(e=>!e.alive)){spentCombat.clear();quarry=false;guard=null;refreshAbilities();log('COMBAT','The clearing is still. Combat abilities renewed.');}
  playGoblin('death',goblin);
@@ -835,6 +867,7 @@ function updateGoblin(dt,goblin){
   return;
  }
  if(inInn||inSquare||townDistance(actor.position.x,actor.position.z)<TOWN_SAFE_RADIUS){resetEnemyHome(goblin);return;}
+ if(goblinData.wolf){updateWolf(dt,goblin);return;}
  if(goblin.stagger>0){goblin.stagger-=dt;return;}
  if(goblin.attackCooldown>0)goblin.attackCooldown-=dt;
  if(playerDead){goblin.state='idle';playGoblin('idle',goblin);return;}
@@ -909,6 +942,7 @@ export const ready=(async()=>{
  play('Idle_A');
  await Promise.all([equipWeapon(),loadArrowTemplate(),innReady,squareReady]);
  goblin=spawnGoblin(goblinGltf);
+ spawnWolf(-150,65,-1);spawnWolf(-156,70,1);
  spawnGoblin(goblinGltf,CREATURES.AshSlinger,{x:91,z:327});
  for(const spawn of NEAR_SPAWNS){if(terrainHeight(spawn.x,spawn.z)>-.65&&pathDistance(spawn.x,spawn.z)>6)spawnGoblin(goblinGltf,goblinData,spawn);}
  introTimer=setTimeout(dismiss,INTRO_SECONDS*1000);
@@ -1492,9 +1526,9 @@ const wildlifePose=new THREE.Object3D(),wildlifeRootPose=new THREE.Object3D();
 function wildPart(mesh,index,x,y,z,sx,sy,sz,rx=0,rz=0){wildlifePose.position.set(x,y,z);wildlifePose.scale.set(sx,sy,sz);wildlifePose.rotation.set(rx,0,rz);wildlifePose.updateMatrix();mesh.setMatrixAt(index,new THREE.Matrix4().multiplyMatrices(wildlifeRootPose.matrix,wildlifePose.matrix));}
 function deerAllowed(x,z){return x>-170&&x<270&&z>245&&z<550&&townDistance(x,z)>120&&pathDistance(x,z)>10&&terrainHeight(x,z)>1&&riverDistance(x,z)>32;}
 function advanceWildlife(dt){wildlifeTime+=dt;let antler=0;
- for(let i=0;i<herd.length;i++){const d=herd[i],distance=inInn?Infinity:Math.hypot(d.x-actor.position.x,d.z-actor.position.z);if(distance<18)d.scared=6;else d.scared=Math.max(0,d.scared-dt);
+ for(let i=0;i<herd.length;i++){const d=herd[i],threat=enemies.filter(e=>e.data.wolf&&e.alive&&e.aggro).map(e=>e.group.position).concat([actor.position]).sort((a,b)=>Math.hypot(d.x-a.x,d.z-a.z)-Math.hypot(d.x-b.x,d.z-b.z))[0],distance=inInn?Infinity:Math.hypot(d.x-threat.x,d.z-threat.z);if(distance<18)d.scared=6;else d.scared=Math.max(0,d.scared-dt);
  const fleeing=d.scared>0,grazing=!fleeing&&Math.sin(wildlifeTime*.22+d.phase)>.12;
- if(fleeing&&distance<25)d.yaw=Math.atan2(d.x-actor.position.x,d.z-actor.position.z);else d.yaw+=Math.sin(wildlifeTime*.13+d.phase)*dt*.23;
+ if(fleeing&&distance<25)d.yaw=Math.atan2(d.x-threat.x,d.z-threat.z);else d.yaw+=Math.sin(wildlifeTime*.13+d.phase)*dt*.23;
  const speed=grazing?0:fleeing?4.2:.65,nx=d.x+Math.sin(d.yaw)*speed*dt,nz=d.z+Math.cos(d.yaw)*speed*dt;
  if(deerAllowed(nx,nz)){d.moved+=Math.hypot(nx-d.x,nz-d.z);d.x=nx;d.z=nz;}else d.yaw+=Math.PI*.65;
  if(pathDistance(d.x,d.z)<=10)wildlifeStats.roadViolations++;if(townDistance(d.x,d.z)<=120)wildlifeStats.townViolations++;
