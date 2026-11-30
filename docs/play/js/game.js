@@ -10,6 +10,7 @@ import {initCapture,log as coreLog,downloadLog} from './log.js';
 import {HUD} from './hud.js';
 
 initCapture();
+const weather={day:-1,events:[],intensity:0,wet:0,phase:'dry'},rainGray=new THREE.Color(0x717e88);
 const economyDiagnostic=['economy','night'].includes(new URLSearchParams(location.search).get('smoke')),economyIssues=[];
 if(economyDiagnostic){
  if(new URLSearchParams(location.search).has('silent')){window.AudioContext=undefined;window.webkitAudioContext=undefined;}
@@ -149,7 +150,8 @@ for(let i=0;i<vertices.count;i++){
  paint.setHex(color).offsetHSL(.009*Math.sin(x*.41+z*.19),.018*Math.sin(z*.33-x*.27),0).multiplyScalar(.94+.045*Math.sin(x*.08)*Math.sin(z*.07)+.035*Math.sin(x*.47+z*.39));paint.toArray(colors,i*3);
 }
 terrainGeo.setAttribute('color',new THREE.BufferAttribute(colors,3));terrainGeo.computeVertexNormals();
-outdoor.add(new THREE.Mesh(terrainGeo,new THREE.MeshStandardMaterial({vertexColors:true,roughness:1})));
+const rainGroundMaterial=new THREE.MeshStandardMaterial({vertexColors:true,roughness:1});
+outdoor.add(new THREE.Mesh(terrainGeo,rainGroundMaterial));
 const waterMaterial=new THREE.MeshStandardMaterial({color:0x417f82,roughness:.38,metalness:.12,side:THREE.DoubleSide});
 const sea=new THREE.Mesh(new THREE.PlaneGeometry(600,2100),waterMaterial);sea.rotation.x=-Math.PI/2;sea.position.set(830,-.8,0);outdoor.add(sea);
 const rv=[],ri=[];
@@ -1519,7 +1521,7 @@ const cloudMaterial=new THREE.ShaderMaterial({transparent:true,depthWrite:false,
  vertexShader: `varying vec2 groundXZ;varying float eyeDepth;void main(){groundXZ=position.xz;vec4 p=modelViewMatrix*vec4(position+vec3(0.,.06,0.),1.);eyeDepth=-p.z;gl_Position=projectionMatrix*p;}`,
  fragmentShader: `uniform float daylight;uniform float time;varying vec2 groundXZ;varying float eyeDepth;void main(){vec2 p=groundXZ-vec2(.72,.28)*time;vec2 cell=mod(p+vec2(450.),vec2(900.))-vec2(450.);float a=1.-smoothstep(.12,1.,length(cell/vec2(260.,185.)));vec2 q=mod(p+vec2(80.,-230.),vec2(900.))-vec2(450.);float b=1.-smoothstep(.1,1.,length(q/vec2(190.,240.)));float dim=.16*daylight*max(a,b)*(1.-smoothstep(100.,1100.,eyeDepth));gl_FragColor=vec4(.16,.19,.23,dim);}`});
 const cloudSkin=new THREE.Mesh(terrainGeo,cloudMaterial);cloudSkin.raycast=()=>{};cloudSkin.renderOrder=2;outdoor.add(cloudSkin);
-function advanceClouds(dt){cloudUniforms.time.value=(cloudUniforms.time.value+dt)%22500;}
+function advanceClouds(dt){advanceRain(dt);cloudUniforms.time.value=(cloudUniforms.time.value+dt*(1+weather.intensity*.5))%22500;}
 export function weatherReport(){return {seconds:cloudUniforms.time.value,wind:[.72,.28],period:900,maximumOpacity:.16,sharedTerrain:cloudSkin.geometry===terrainGeo,interiorHidden:inInn&&!outdoor.visible,renderables:1,instances:0};}
 export function environmentSamples(){const saved={p:actor.position.clone(),inside:inInn,kind:interiorKind};const rows=[];for(const [stage,x,z,kind] of [['inn',-43.2,-6.5,'inn'],['chamber',120,4,'ruin'],['bridge',163,-140],['harbor',550,28],['marsh approach',550,490],['south road',80,160],['clearing',80,320]]){inInn=!!kind;if(kind)interiorKind=kind;actor.position.set(x,kind?0:playerGround(x,z),z);squareAtmosphere();updateView(1);renderer.render(scene,camera);rows.push({stage,position:actor.position.toArray(),calls:renderer.info.render.calls,triangles:renderer.info.render.triangles});}actor.position.copy(saved.p);inInn=saved.inside;interiorKind=saved.kind;squareAtmosphere();return rows;}
 
@@ -1630,7 +1632,7 @@ const auroraUniforms={time:{value:0},opacity:{value:0}};
 const auroraMat=new THREE.ShaderMaterial({uniforms:auroraUniforms,transparent:true,depthWrite:false,side:THREE.DoubleSide,blending:THREE.AdditiveBlending,vertexShader:'varying vec2 v;uniform float time;void main(){v=uv;vec3 p=position;p.y+=18.*sin(uv.x*13.+time*.035)+9.*sin(uv.x*29.-time*.02);gl_Position=projectionMatrix*modelViewMatrix*vec4(p,1.);}',fragmentShader:'varying vec2 v;uniform float time;uniform float opacity;void main(){float edge=sin(v.x*3.14159);float a=pow(sin(v.y*3.14159),2.)*edge*edge*(.65+.35*sin(v.x*62.+time*.04));vec3 c=mix(vec3(.25,.68,.39),vec3(.83,.68,.27),v.y);gl_FragColor=vec4(c,a*opacity*.22); }'});
 const auroraBands=new THREE.Group();nightSky.add(auroraBands);
 for(let i=0;i<3;i++){const band=new THREE.Mesh(new THREE.PlaneGeometry(950,90,48,1),auroraMat);band.position.set((i-1)*110,260+i*68,-670-i*35);band.rotation.y=(i-1)*.12;band.raycast=()=>{};auroraBands.add(band);}
-function updateAurora(night){auroraUniforms.time.value=worldDawns*1200+worldSeconds;auroraUniforms.opacity.value=auroraNight()?nightSkyFade(night):0;auroraBands.visible=!inInn&&auroraUniforms.opacity.value>.001;}
+function updateAurora(night){auroraUniforms.time.value=worldDawns*1200+worldSeconds;auroraUniforms.opacity.value=auroraNight()&&!weather.intensity?nightSkyFade(night):0;auroraBands.visible=!inInn&&auroraUniforms.opacity.value>.001;}
 
 
 const meteorPositions=new Float32Array(9),meteorColors=new Float32Array([0,0,0,.5,.55,.65,1,.91,.72]);
@@ -1638,7 +1640,7 @@ const meteorGeo=new THREE.BufferGeometry();meteorGeo.setAttribute('position',new
 const meteor=new THREE.Line(meteorGeo,new THREE.LineBasicMaterial({vertexColors:true,transparent:true,opacity:0,depthWrite:false,fog:false,blending:THREE.AdditiveBlending}));meteor.frustumCulled=false;meteor.raycast=()=>{};nightSky.add(meteor);
 let meteorSerial=0,meteorWait=90,meteorAge=2,meteorClock=0;const meteorEvents=[],meteorStart=new THREE.Vector3(),meteorVelocity=new THREE.Vector3();
 function advanceMeteors(dt){
- const visible=!inInn&&cycleState().night>.8;meteor.visible=visible&&meteorAge<.85;if(!visible)return;
+ const visible=!inInn&&!weather.intensity&&cycleState().night>.8;meteor.visible=visible&&meteorAge<.85;if(!visible)return;
  meteorClock+=dt;meteorWait-=dt;meteorAge+=dt;
  if(meteorWait<=0){const h=nightHash(++meteorSerial);meteorAge=0;meteorStart.set((h%900)-450,430+(h%210),-680);meteorVelocity.set(170+(h%90),-115,30);meteorWait=h%5===0?1.4+(h%10)/10:60+(h%121);meteorEvents.push({at:meteorClock,next:meteorWait,burst:h%5===0});if(meteorEvents.length>80)meteorEvents.shift();}
  meteor.visible=meteorAge<.85;meteor.material.opacity=Math.max(0,1-meteorAge/.85)*cycleState().night;
@@ -1653,7 +1655,7 @@ const fireflyGeo=new THREE.BufferGeometry();fireflyGeo.setAttribute('position',n
 const fireflyUniforms={time:{value:0},opacity:{value:0}};
 const fireflies=new THREE.Points(fireflyGeo,new THREE.ShaderMaterial({uniforms:fireflyUniforms,transparent:true,depthWrite:false,blending:THREE.AdditiveBlending,vertexShader:'attribute float seed;uniform float time;varying float pulse;void main(){vec3 p=position;p+=vec3(sin(time*.31+seed)*.65,sin(time*.43+seed)*.32,cos(time*.27+seed)*.65);pulse=pow(.5+.5*sin(time*.7+seed),2.);vec4 mv=modelViewMatrix*vec4(p,1.);gl_PointSize=clamp(85./max(1.,-mv.z),1.,6.);gl_Position=projectionMatrix*mv;}',fragmentShader:'uniform float opacity;varying float pulse;void main(){float d=length(gl_PointCoord-.5)*2.;if(d>1.)discard;gl_FragColor=vec4(1.,.7,.23,(1.-d)*(1.-d)*pulse*opacity); }'}));outdoor.add(fireflies);fireflies.raycast=()=>{};
 function nightSkyFade(night){const t=cycleState().t;return night*(t<400?1-smooth((t-250)/50):1);}
-function updateFireflies(night){const fade=nightSkyFade(night);fireflies.visible=!inInn&&fade>.001;fireflyUniforms.opacity.value=smooth((night-.8)/.2)*fade;fireflyUniforms.time.value=worldDawns*1200+worldSeconds;}
+function updateFireflies(night){const fade=weather.intensity?0:nightSkyFade(night);fireflies.visible=!inInn&&fade>.001;fireflyUniforms.opacity.value=smooth((night-.8)/.2)*fade;fireflyUniforms.time.value=worldDawns*1200+worldSeconds;}
 
 
 let lanternOwned=false,lanternRaised=false;
@@ -1687,7 +1689,7 @@ function applyDaylight(){
  chapelWindowMaterial.emissiveIntensity=.3+night*2;
  squareGlow.emissiveIntensity=.08+night*1.5;lampMat.emissiveIntensity=.06+night*1.6;
  townNightLights.forEach((o,i)=>{o.intensity=night*9;o.visible=i<2&&night>.001;});
- cloudSkin.visible=night<.999;cloudUniforms.daylight.value=1-night;marshLights.material.opacity=.4+night*.35;
+ cloudSkin.visible=night<.999;cloudUniforms.daylight.value=(1-night)*(1+weather.intensity*.6);marshLights.material.opacity=.4+night*.35;applyRainLight();
 }
 export function daylightReport(){const c=cycleState();return {seconds:c.t,hour:c.t/50,cycleSeconds:DAY_SECONDS,night:c.night,sky:scene.background.getHexString(),fog:scene.fog.color.getHexString(),fogNear:scene.fog.near,fogFar:scene.fog.far,hemisphere:worldHemisphere.intensity,directional:morning.intensity,relativeLight:(worldHemisphere.intensity+morning.intensity)/5.2,cloudAlpha:.16*cloudUniforms.daylight.value,lanternEmission:squareGlow.emissiveIntensity,lighthouseEmission:lampMat.emissiveIntensity,townPointLights:townNightLights.filter(o=>o.visible).length,newLights:0,shadows:renderer.shadowMap.enabled};}
 export function daylightSmoke(){const saved={seconds:worldSeconds,inside:inInn,kind:interiorKind},rows=[];inInn=false;for(const t of [400,600,925,1100,275,1600]){worldSeconds=t;squareAtmosphere();rows.push(daylightReport());}worldSeconds=600;const noon=environmentSamples();worldSeconds=1100;const night=environmentSamples();worldSeconds=saved.seconds;inInn=saved.inside;interiorKind=saved.kind;squareAtmosphere();return {rows,noon,night};}
@@ -1947,10 +1949,10 @@ const survivalPanel=document.createElement('div');survivalPanel.style.cssText='p
 function supplyButton(label,fn){const b=document.createElement('button');b.textContent=label;b.style.cssText='margin:4px;padding:8px;color:inherit;background:transparent;border:1px solid currentColor';b.onclick=()=>{fn();advanceSurvival(0);};survivalPanel.append(b);return b;}
 function supplyNear(o,r=3){return !inInn&&!playerDead&&!resting&&Math.hypot(actor.position.x-o.x,actor.position.z-o.z)<r;}
 function fireLit(f){return f.until>survivalNow();}
-function toggleFire(f){if(!supplyNear(f))return false;f.until=fireLit(f)?0:survivalNow()+FIRE_SECONDS;log('FIRE',fireLit(f)?'The fire catches.':'The embers settle.');return true;}
+function toggleFire(f){if(!supplyNear(f))return false;if(weather.intensity>0&&!fireLit(f)){log('FIRE','The rain will not let it catch.');return false;}f.until=fireLit(f)?0:survivalNow()+FIRE_SECONDS;log('FIRE',fireLit(f)?'The fire catches.':'The embers settle.');return true;}
 const fireButton=supplyButton('Light fire',()=>{const f=fires.find(f=>supplyNear(f));if(f)toggleFire(f);});
 function fireAudio(f){if(f.audio||!ambience)return;try{const c=ambience.context,s=c.createBufferSource(),filter=c.createBiquadFilter(),g=c.createGain();s.buffer=ambience.buses.wind.source.buffer;s.loop=true;filter.type='highpass';filter.frequency.value=650;g.gain.value=0;s.connect(filter);filter.connect(g);g.connect(c.destination);s.start();f.audio={source:s,gain:g};}catch{}}
-function advanceFires(){for(let i=0;i<fires.length;i++){const f=fires[i],lit=fireLit(f),pulse=.86+.09*Math.sin(ambientClock*13+i)+.05*Math.sin(ambientClock*27+i);f.flame.visible=lit;f.flame.scale.set(pulse,.85+.25*pulse,pulse);f.flame.material.emissiveIntensity=1.1*pulse;f.light.intensity=lit&&!inInn?.65*pulse:0;f.gain=lit&&!inInn?.006*Math.max(0,1-Math.hypot(actor.position.x-f.x,actor.position.z-f.z)/22)**2*pulse:0;fireAudio(f);try{f.audio?.gain.gain.setTargetAtTime(f.gain,ambience.context.currentTime,.12);}catch{}}const f=fires.find(f=>supplyNear(f));fireButton.hidden=!f;fireButton.textContent=f&&fireLit(f)?'Extinguish fire':'Light fire';}
+function advanceFires(){if(weather.phase==='steady')for(const f of fires)f.until=0;for(let i=0;i<fires.length;i++){const f=fires[i],lit=fireLit(f),pulse=.86+.09*Math.sin(ambientClock*13+i)+.05*Math.sin(ambientClock*27+i);f.flame.visible=lit;f.flame.scale.set(pulse,.85+.25*pulse,pulse);f.flame.material.emissiveIntensity=1.1*pulse;f.light.intensity=lit&&!inInn?.65*pulse:0;f.gain=lit&&!inInn?.006*Math.max(0,1-Math.hypot(actor.position.x-f.x,actor.position.z-f.z)/22)**2*pulse:0;fireAudio(f);try{f.audio?.gain.gain.setTargetAtTime(f.gain,ambience.context.currentTime,.12);}catch{}}const f=fires.find(f=>supplyNear(f));fireButton.hidden=!f;fireButton.textContent=f&&fireLit(f)?'Extinguish fire':'Light fire';}
 function advanceSurvival(dt){advanceFires();advanceForage();advanceFishing(dt);advanceCooking();survivalPanel.hidden=![...survivalPanel.children].some(b=>!b.hidden);}
 function saveSurvival(){return {supplies:{...supplies},fires:fires.map(f=>fireLit(f)?f.until:0)};}
 function restoreSurvival(s){for(const k of Object.keys(supplies))supplies[k]=s?.supplies?.[k]||0;fires.forEach((f,i)=>f.until=s?.fires?.[i]||0);advanceSurvival(0);}
@@ -1975,7 +1977,7 @@ const postBatch=new THREE.InstancedMesh(new THREE.CylinderGeometry(.07,.1,1,5),n
 const bobber=new THREE.Mesh(new THREE.SphereGeometry(.12,6,4),new THREE.MeshBasicMaterial({color:0xd5ab75}));bobber.visible=false;bobber.raycast=()=>{};survivalRoot.add(bobber);
 let fishingCast=null;const fishingStats={casts:0,small:0,better:0,nothing:0,cancelled:0};
 function castFish(s){if(!supplyNear(s)||fishingCast)return false;fishingCast={spot:s,wait:8};fishingStats.casts++;log('FISH','The line settles.');return true;}
-function finishFishing(roll=Math.random()){const type=roll<.2?'nothing':roll<.9?'small':'better',count=type==='better'?2:type==='small'?1:0;supplies.fish+=count;fishingStats[type]++;fishingCast=null;bobber.visible=false;economyHUD();log('FISH',count?'fish +'+count:'Nothing this time. The bank is quiet.');return {type,count};}
+function finishFishing(roll=Math.random()){const type=roll<(weather.intensity>0?.1:.2)?'nothing':roll<(weather.intensity>0?.8:.9)?'small':'better',count=type==='better'?2:type==='small'?1:0;supplies.fish+=count;fishingStats[type]++;fishingCast=null;bobber.visible=false;economyHUD();log('FISH',count?'fish +'+count:'Nothing this time. The bank is quiet.');return {type,count};}
 const fishButton=supplyButton('Cast · 8 seconds',()=>{const s=fishingSites.find(s=>supplyNear(s));if(s)castFish(s);});
 function advanceFishing(dt){if(fishingCast){if(!supplyNear(fishingCast.spot,4)){fishingCast=null;fishingStats.cancelled++;bobber.visible=false;}else{fishingCast.wait-=dt;const s=fishingCast.spot;bobber.visible=true;bobber.position.set(s.x+1,terrainHeight(s.x,s.z)+.2+Math.sin(ambientClock*3)*.06,s.z);if(fishingCast.wait<=0)finishFishing();}}const s=fishingSites.find(s=>supplyNear(s));fishButton.hidden=!s;fishButton.disabled=!!fishingCast;fishButton.textContent=fishingCast?'Waiting · '+Math.max(1,Math.ceil(fishingCast.wait))+' seconds':'Cast · 8 seconds';}
 
@@ -1987,6 +1989,73 @@ function advanceCooking(){for(const c of cookButtons){c.button.hidden=!fires.som
 export function survivalPerformance(){const saved={p:actor.position.clone(),inside:inInn,kind:interiorKind,t:worldSeconds,d:worldDawns,yaw:view.yaw,pitch:view.pitch,dist:view.distance,target:view.targetDistance},rows=[];try{view.yaw=0;view.pitch=.3;view.distance=18;view.targetDistance=18;for(const seconds of [600,1100])for(const [stage,x,z,kind] of [['inn',-43.2,-6.5,'inn'],['chamber',120,4,'ruin'],['bridge',163,-140],['harbor',550,28],['marsh approach',550,490],['south road',80,160],['clearing',80,320],['square',80,0],['tavern',40,2,'tavern'],['lit fire',58,278]]){worldSeconds=seconds;inInn=!!kind;interiorKind=kind||'inn';actor.position.set(x,kind?0:playerGround(x,z),z);fires.forEach(f=>f.until=survivalNow()+300);advanceSurvival(0);squareAtmosphere();updateView(1);squareAtmosphere();renderer.render(scene,camera);const calls=renderer.info.render.calls,lights=fires.map(f=>f.light.intensity);survivalRoot.visible=false;fires.forEach(f=>f.light.intensity=0);renderer.render(scene,camera);const without=renderer.info.render.calls;survivalRoot.visible=true;fires.forEach((f,i)=>f.light.intensity=lights[i]);rows.push({stage,seconds,calls,without,delta:calls-without});}return rows;}finally{worldSeconds=saved.t;worldDawns=saved.d;actor.position.copy(saved.p);inInn=saved.inside;interiorKind=saved.kind;view.yaw=saved.yaw;view.pitch=saved.pitch;view.distance=saved.dist;view.targetDistance=saved.target;squareAtmosphere();}}
 export async function survivalSmoke(){const saved={state:restState(),p:actor.position.clone(),inside:inInn,kind:interiorKind,hp:playerHP,focus},out={};try{inInn=false;playerDead=false;worldSeconds=600;const place=o=>actor.position.set(o.x,terrainHeight(o.x,o.z),o.z);out.fires=[];for(const f of fires){place(f);f.until=0;const lit=toggleFire(f);advanceSurvival(0);const a={scale:f.flame.scale.toArray(),intensity:f.light.intensity,gain:f.gain};ambientClock+=.1;advanceFires();const b={scale:f.flame.scale.toArray(),intensity:f.light.intensity,gain:f.gain};actor.position.x+=30;advanceFires();const far=f.gain;place(f);advanceWorldTime(301);advanceFires();out.fires.push({x:f.x,z:f.z,lit,a,b,far,expired:!fireLit(f),relit:toggleFire(f),shadow:f.light.castShadow});}out.forage=[];for(const kind of ['berries','roots','mushrooms']){const n=forageNodes.find(n=>n.kind===kind);n.day=-1;place(n);const before=supplies[kind],ok=gather(n),again=gather(n);playerHP=1;eatRaw(kind);out.forage.push({kind,before,ok,again,after:supplies[kind],hp:playerHP,empty:n.day===worldDawns});}const n=forageNodes[0];place(n);n.day=worldDawns;worldSeconds=299;const day=worldDawns;advanceWorldTime(2);advanceSurvival(0);out.dawn={before:day,after:worldDawns,returned:gather(n)};out.raw=[];for(const kind of Object.keys(supplies)){supplies[kind]=1;playerHP=1;eatRaw(kind);out.raw.push({kind,hp:playerHP,tally:supplies[kind]});}out.fishing={spots:fishingSites.map(s=>({...s,y:terrainHeight(s.x,s.z),river:riverDistance(s.x,s.z)})),casts:[]};const s=fishingSites[0];place(s);for(const roll of [.1,.5,.95]){const before=supplies.fish;castFish(s);advanceFishing(7.9);const waiting=!!fishingCast,bobbing=bobber.visible;const result=finishFishing(roll);out.fishing.casts.push({roll,waiting,bobbing,result,delta:supplies.fish-before});}out.fishing.sample={nothing:0,small:0,better:0};for(let i=0;i<1000;i++){const r=Math.random();out.fishing.sample[r<.2?'nothing':r<.9?'small':'better']++;}out.cooking=[];place(fires[0]);fires[0].until=survivalNow()+300;for(const r of recipes){for(const k of Object.keys(supplies))supplies[k]=10;playerHP=1;focus=0;const before={...supplies},ok=cookMeal(r);const normal={hp:playerHP,focus,supplies:{...supplies},warmth:drinkWarmth};playerHP=9;focus=2;cookMeal(r);const capped={hp:playerHP,focus};for(const k of Object.keys(supplies))supplies[k]=0;const refused=!cookMeal(r);out.cooking.push({recipe:r,before,ok,normal,capped,refused});}out.performance=survivalPerformance();out.night=nightVisibilitySmoke();out.terrain=terrainPlacementReport();out.audio={fallback:createAmbience(null)===null,available:!!ambience};out.issues=[...economyIssues];return out;}finally{restoreRest(saved.state);actor.position.copy(saved.p);inInn=saved.inside;interiorKind=saved.kind;playerHP=saved.hp;focus=saved.focus;advanceSurvival(0);updateBars();squareAtmosphere();}}
 export async function survivalRestSmoke(){Object.assign(supplies,{berries:7,roots:6,mushrooms:5,fish:4});gold=31;roughBeads=3;lanternOwned=true;lanternRaised=true;Object.assign(bounty,{accepted:true,kills:3,claimed:false});inInn=true;interiorKind='inn';actor.position.set(...innSpawn);worldSeconds=399;fires[0].until=survivalNow()+300;fires[1].until=0;fires[2].until=survivalNow()+.5;await restAtBed();return persistenceReport();}
+
+
+// Rain and tide gifts are session-only. Neither is part of the version 2 rest record.
+const rainGeo=new THREE.BufferGeometry(),rainVertices=new Float32Array(720*6);
+rainGeo.setAttribute('position',new THREE.BufferAttribute(rainVertices,3));
+const rainStreaks=new THREE.LineSegments(rainGeo,new THREE.LineBasicMaterial({color:0xa5b8c1,transparent:true,opacity:0,depthWrite:false}));
+rainStreaks.frustumCulled=false;rainStreaks.raycast=()=>{};outdoor.add(rainStreaks);
+const rainSeeds=Array.from({length:720},()=>[Math.random()*60-30,Math.random()*60-30,Math.random()*48]);
+let rainAudio=null,rainClock=0;
+const shoreGifts=new THREE.Group();outdoor.add(shoreGifts);let washups=[],oldWashups=[];
+const seaNotes=[
+ 'The fold is older than the ink.',
+ 'There was a light beneath the door.',
+ 'Keep the empty cup.',
+ 'The last page was dry.',
+ 'I counted the waves until morning.',
+ 'Nothing on the other side knocked twice.'
+];
+function planRain(random=Math.random){
+ weather.day=worldDawns;weather.events=[];
+ if(random()<1/3){const n=random()<.5?1:2,durations=Array.from({length:n},()=>120+random()*(n===1?120:90));let slack=500-durations.reduce((s,d)=>s+d+40,0),at=400;
+ for(const duration of durations){const gap=random()*slack;at+=gap;slack-=gap;weather.events.push({start:at,steady:duration,end:at+duration+40});at+=duration+40;}}
+}
+function clearGift(g){shoreGifts.remove(g);g.traverse(o=>{o.geometry?.dispose();if(o.material)o.material.dispose();});}
+function makeWashup(kind,x,z,random=Math.random){
+ const g=new THREE.Group(),mat=(c,r=.85)=>new THREE.MeshStandardMaterial({color:c,roughness:r});
+ const piece=(geo,m,px,py,pz)=>{const o=new THREE.Mesh(geo,m);o.position.set(px,py,pz);o.raycast=()=>{};g.add(o);return o;};
+ let reward=0,note=-1;
+ if(kind==='bottle'){const glass=mat(0x346b46,.22);glass.metalness=.12;piece(new THREE.CylinderGeometry(.12,.14,.42,7),glass,0,.16,0).rotation.z=1.25;piece(new THREE.CylinderGeometry(.055,.055,.18,7),glass,-.25,.24,0).rotation.z=1.25;if(random()<.25)reward=1+Math.floor(random()*2);else if(random()<1/3)note=Math.floor(random()*seaNotes.length);}
+ else if(kind==='wood'){piece(new THREE.CylinderGeometry(.11,.18,1.5,6),mat(0xc5bfa1),0,.16,0).rotation.z=1.5;for(let i=0;i<3;i++)piece(new THREE.BoxGeometry(.8,.012,.018),mat(0x8b8979),.08,.26,i*.07-.07).rotation.y=.15+i*.07;}
+ else {piece(new THREE.SphereGeometry(.24,8,5),mat(0xcacabb),0,.55,0).scale.set(.8,1,1.5);piece(new THREE.SphereGeometry(.14,7,5),mat(0xb6c6ca),0,.85,.18);piece(new THREE.ConeGeometry(.055,.3,5),mat(0x595953),0,.84,.41).rotation.x=Math.PI/2;for(const dx of [-.1,.1])piece(new THREE.CylinderGeometry(.018,.018,.35,5),mat(0x676953),dx,.2,0);piece(new THREE.BoxGeometry(.4,.08,.4),mat(0x555c63),0,.63,-.04);}
+ g.position.set(x,terrainHeight(x,z)+.035,z);g.rotation.y=random()*Math.PI*2;shoreGifts.add(g);return {kind,x,z,g,reward,note,examined:false,lastX:actor.position.x,lastZ:actor.position.z};
+}
+function renewWashups(random=Math.random){
+ for(const w of washups)oldWashups.push({g:w.g,left:2});washups=[];
+ if(random()>=.5)return;
+ const n=1+Math.floor(random()*3);
+ for(let i=0;i<n;i++){let spot=null;for(let tries=0;tries<80&&!spot;tries++){const z=60+random()*160;for(let x=535;x<610;x+=1){const h=terrainHeight(x,z);if(h>.05&&h<.65&&riverDistance(x,z)>28&&washups.every(w=>Math.hypot(w.x-x,w.z-z)>4)){spot={x,z};break;}}}if(!spot)continue;const r=random();washups.push(makeWashup(r<.45?'bottle':r<.85?'wood':'bird',spot.x,spot.z,random));}
+}
+function nearWashup(){return washups.find(w=>w.g.visible&&supplyNear(w,2.8));}
+function examineWashup(w){if(!w||!w.g.visible||!supplyNear(w,2.8))return false;let text;
+ if(w.kind==='bottle'){if(!w.examined&&w.reward){goldChange(w.reward,'a green bottle');text='A green bottle. Gold clinks against the glass.';}else if(w.note>=0)text='A rolled paper: '+seaNotes[w.note];else text='Green glass, rubbed dull by sand. Empty.';}
+ else if(w.kind==='wood')text='Pale wood. The grain turns back through itself. No tool marks.';
+ else text='It is far from any water it should know. It does not step away.';
+ w.examined=true;log('SHORE',text);return text;
+}
+const washButton=supplyButton('Examine · E',()=>examineWashup(nearWashup()));
+window.addEventListener('keydown',e=>{if(e.code!=='KeyE'||e.repeat||/INPUT|TEXTAREA/.test(e.target.tagName))return;const w=nearWashup();if(w){e.preventDefault();examineWashup(w);}else{const f=fires.find(f=>supplyNear(f));if(f){e.preventDefault();toggleFire(f);}}});
+function advanceWashups(dt){
+ for(const w of washups){if(w.kind==='bird'){w.g.visible=worldSeconds<900;const still=Math.hypot(actor.position.x-w.lastX,actor.position.z-w.lastZ)<.025;if(still&&supplyNear(w,12))w.g.rotation.y=Math.atan2(actor.position.x-w.x,actor.position.z-w.z);w.lastX=actor.position.x;w.lastZ=actor.position.z;}}
+ for(const w of oldWashups){w.left-=dt;w.g.traverse(o=>{if(o.material){o.material.transparent=true;o.material.opacity=Math.max(0,w.left/2);}});if(w.left<=0)clearGift(w.g);}oldWashups=oldWashups.filter(w=>w.left>0);
+ washButton.hidden=!nearWashup();
+}
+function rainEnvelope(){weather.intensity=0;weather.wet=0;weather.phase='dry';for(const e of weather.events){const age=worldSeconds-e.start;if(age>=0&&worldSeconds<e.end){weather.intensity=Math.min(1,age/20,(e.end-worldSeconds)/20);weather.phase=age<20?'build-up':worldSeconds>e.end-20?'taper':'steady';}else if(worldSeconds>=e.end&&worldSeconds<e.end+90){weather.wet=Math.max(weather.wet,1-(worldSeconds-e.end)/90);if(!weather.intensity)weather.phase='gleam';}}weather.wet=Math.max(weather.wet,weather.intensity);}
+function rainSound(){
+ if(!rainAudio&&ambience){try{const c=ambience.context,s=c.createBufferSource(),filter=c.createBiquadFilter(),g=c.createGain();s.buffer=ambience.buses.wind.source.buffer;s.loop=true;filter.type='lowpass';filter.Q.value=.45;g.gain.value=0;s.connect(filter);filter.connect(g);g.connect(c.destination);s.start();rainAudio={source:s,filter,gain:g};}catch{}}
+ const water=!inInn&&(riverDistance(actor.position.x,actor.position.z)<30||actor.position.x>530),gain=weather.intensity*(inInn?.007:.04),frequency=inInn?650:water?3300:2100;weather.audioTarget={gain,frequency,inside:inInn,water};
+ if(rainAudio){const t=ambience.context.currentTime;rainAudio.gain.gain.setTargetAtTime(gain,t,.5);rainAudio.filter.frequency.setTargetAtTime(frequency,t,.5);}
+}
+function advanceRain(dt){
+ if(weather.day!==worldDawns){planRain();renewWashups();}rainEnvelope();rainClock+=dt;rainSound();
+ rainStreaks.visible=!inInn&&weather.intensity>.001;rainStreaks.material.opacity=.42*weather.intensity;rainGeo.setDrawRange(0,Math.floor(720*weather.intensity)*2);
+ if(rainStreaks.visible){for(let i=0;i<rainSeeds.length;i++){const s=rainSeeds[i],x=actor.position.x+((s[0]+rainClock*.7+3000)%60)-30,z=actor.position.z+((s[1]+rainClock*.24+3000)%60)-30,y=actor.position.y+42-((rainClock*18+s[2])%48),h=terrainHeight(x,z)+.04,j=i*6,hidden=y<h||Math.hypot(x-actor.position.x,z-actor.position.z)>30;rainVertices.set([x,Math.max(y,h),z,x+(hidden?0:.06),Math.max(y,h)+(hidden?0:1.05),z+(hidden?0:.02)],j);}rainGeo.attributes.position.needsUpdate=true;}
+ advanceWashups(dt);
+}
+function applyRainLight(){if(!inInn){morning.intensity*=1-.58*weather.intensity;worldHemisphere.intensity*=1-.38*weather.intensity;scene.background.lerp(rainGray,.65*weather.intensity);scene.fog.color.lerp(rainGray,.5*weather.intensity);}rainGroundMaterial.color.setScalar(1-.22*weather.wet);rainGroundMaterial.roughness=1-.67*weather.wet;rainGroundMaterial.metalness=.08*weather.wet;}
+export function rainShoreReport(){return {day:weather.day,events:weather.events.map(e=>({...e})),phase:weather.phase,intensity:weather.intensity,wet:weather.wet,particles:rainStreaks.visible,streaks:rainGeo.drawRange.count/2,audio:weather.audioTarget,audioRunning:!!rainAudio&&ambience?.context.state==='running',washups:washups.map(w=>({kind:w.kind,x:w.x,z:w.z,reward:w.reward,note:w.note,examined:w.examined,visible:w.g.visible})),notes:[...seaNotes],saveVersion:SAVE_VERSION,shadows:renderer.shadowMap.enabled};}
 
 if(continuedRest)restoreRest(continuedRest);
 export function persistenceReport(){return {key:SAVE_KEY,valid:!!readRest(),state:restState(),issues:[...economyIssues]};}
@@ -2056,7 +2125,7 @@ advanceKeeper(0);
 // A continuous resident: position is never reset at a time-of-day boundary.
 const catBatch=lifeBatch(16),townCat={x:79,z:14,yaw:0,leg:0,mode:'wandering',linger:0,lastX:0,lastZ:0,night:false,retreat:0};
 const catWalk=[[80,14],[94,16],[96,-10],[96,-16],[96,-10],[80,-10],[80,0]];
-function advanceCat(dt){const a=townCat,h=worldSeconds/50,night=h<6||h>=18,t=worldDawns*1200+worldSeconds,d=Math.hypot(actor.position.x-a.x,actor.position.z-a.z),still=Math.hypot(actor.position.x-a.lastX,actor.position.z-a.lastZ)<.025;
+function advanceCat(dt){const a=townCat,h=worldSeconds/50,night=h<6||h>=18||weather.intensity>0,t=worldDawns*1200+worldSeconds,d=Math.hypot(actor.position.x-a.x,actor.position.z-a.z),still=Math.hypot(actor.position.x-a.lastX,actor.position.z-a.lastZ)<.025;
  a.lastX=actor.position.x;a.lastZ=actor.position.z;a.linger=!inInn&&d<4&&still?a.linger+dt:0;a.retreat=Math.max(0,a.retreat-dt);
  if(night!==a.night){a.night=night;if(night)a.leg=a.x>87?4:5;else a.leg=6;}
  let target=catWalk[a.leg];a.mode='wandering';
@@ -2216,4 +2285,30 @@ export function townVisitSmoke(){
  for(const at of [300,600,900]){bellPrevious=at-1;worldSeconds=at;const n=townSoundStats.bell;advanceTownSounds(1);out.clock.push({at,fired:townSoundStats.bell-n});}
  out.save={key:SAVE_KEY,version:SAVE_VERSION,existingValid:!!readRest(),courierPersisted:'courier' in restState()};return out;
  }finally{actor.position.copy(saved.p);inInn=saved.inside;interiorKind=saved.kind;worldSeconds=saved.t;worldDawns=saved.d;gold=saved.gold;playerHP=saved.hp;playerDead=saved.dead;focus=saved.fp;Object.assign(courierVisit,saved.visit);courier.position.copy(saved.cp);handBellCooldown=saved.cool;bellListeners.clear();bellPrevious=null;courierPanel.style.display='none';updateBars();advanceTownVisits(0);squareAtmosphere();}
+}
+
+
+// Explicit diagnostics: production probabilities stay unchanged; no state is written to storage.
+export async function rainShoreSmoke(){
+ await ready;cancelAnimationFrame(frame);
+ const saved={state:restState(),p:actor.position.clone(),inside:inInn,kind:interiorKind,d:view.distance,td:view.targetDistance,weather:JSON.parse(JSON.stringify(weather)),washups,oldWashups,fish:fishingCast,stats:{...fishingStats},dead:playerDead},out={cycles:[],fires:[],notes:[],gold:[],issues:[]};
+ for(const w of [...washups,...oldWashups])w.g.visible=false;washups=[];oldWashups=[];
+ try{
+ playerDead=false;resting=false;inInn=false;actor.position.set(550,terrainHeight(550,90),90);weather.day=worldDawns;weather.events=[{start:400,steady:120,end:560}];
+ for(const distance of [.1,18]){view.distance=distance;view.targetDistance=distance;for(const seconds of [400,410,421,530,550,561,605,651]){worldSeconds=seconds;advanceRain(.05);squareAtmosphere();updateView(1);renderer.render(scene,camera);out.cycles.push({distance,seconds,...rainShoreReport(),light:daylightReport().relativeLight,roughness:rainGroundMaterial.roughness,calls:renderer.info.render.calls});}}
+ worldSeconds=430;advanceRain(0);const f=fires[0];actor.position.set(f.x,terrainHeight(f.x,f.z),f.z);f.until=survivalNow()+300;advanceFires();out.fires.push({doused:!fireLit(f),refused:!toggleFire(f)});weather.events=[];advanceRain(0);out.fires.push({relit:toggleFire(f),lit:fireLit(f)});
+ weather.events=[{start:400,steady:120,end:560}];worldSeconds=430;advanceRain(0);out.fishing={nothing:0,small:0,better:0};for(let i=0;i<100;i++)out.fishing[finishFishing((i+.5)/100).type]++;
+ out.audio=[];for(const inside of [false,true]){inInn=inside;advanceRain(0);await new Promise(r=>setTimeout(r,1600));out.audio.push({target:{...weather.audioTarget},actualGain:rainAudio?.gain.gain.value??null,actualFrequency:rainAudio?.filter.frequency.value??null,running:ambience?.context.state||'unavailable',particles:rainStreaks.visible});}
+ inInn=false;const marshBefore=marshReport();weather.intensity=1;updateAurora(1);updateFireflies(1);meteorWait=0;advanceMeteors(1);out.suppression={aurora:!auroraBands.visible,fireflies:!fireflies.visible,meteors:!meteor.visible,marshCount:marshReport().lights.length,marshUntouched:JSON.stringify(marshBefore)===JSON.stringify(marshReport())};
+ let seed=41;const random=()=>((seed=(Math.imul(seed,1664525)+1013904223)>>>0)/4294967296);out.plans=[];for(let i=0;i<12;i++){planRain(random);out.plans.push(weather.events.map(e=>({...e})));}renewWashups(()=>.1);out.spawn=rainShoreReport().washups;
+ const place=w=>actor.position.set(w.x,terrainHeight(w.x,w.z),w.z),x=out.spawn[0]?.x||550,z=out.spawn[0]?.z||90;
+ for(let i=0;i<6;i++){const w=makeWashup('bottle',x,z,()=>.9);w.note=i;w.reward=0;washups.push(w);place(w);out.notes.push(examineWashup(w));}
+ for(const coins of [1,2]){const w=makeWashup('bottle',x,z,()=>0);w.reward=coins;washups.push(w);place(w);const before=gold;examineWashup(w);const after=gold;examineWashup(w);out.gold.push({coins,delta:after-before,repeat:gold-after});}
+ const wood=makeWashup('wood',x,z),bird=makeWashup('bird',x,z);washups.push(wood,bird);place(wood);out.wood=examineWashup(wood);place(bird);out.bird=examineWashup(bird);actor.position.z+=1;bird.lastX=actor.position.x;bird.lastZ=actor.position.z;worldSeconds=899;advanceWashups(0);out.birdBeforeDusk=bird.g.visible;worldSeconds=900;advanceWashups(0);out.birdAtDusk=bird.g.visible;
+ const count=washups.length;worldSeconds=299;weather.day=worldDawns;advanceWorldTime(2);advanceRain(0);out.dawn={oldCount:count,newDay:worldDawns,retiring:oldWashups.length};advanceWashups(2.1);out.dawn.retired=oldWashups.length===0;
+ out.save={key:SAVE_KEY,version:SAVE_VERSION,containsTransient:/weather|washup|rainEvents/.test(JSON.stringify(restState())),existingValid:!!readRest()};out.bell=townVisitSmoke().bell;out.issues=[...economyIssues];return out;
+ }finally{
+ for(const w of [...washups,...oldWashups])clearGift(w.g);washups=saved.washups;oldWashups=saved.oldWashups;for(const w of washups)w.g.visible=w.kind!=='bird'||saved.state.seconds<900;
+ restoreRest(saved.state);actor.position.copy(saved.p);inInn=saved.inside;interiorKind=saved.kind;view.distance=saved.d;view.targetDistance=saved.td;Object.assign(weather,saved.weather);Object.assign(fishingStats,saved.stats);fishingCast=saved.fish;playerDead=saved.dead;advanceRain(0);squareAtmosphere();updateView(1);frame=requestAnimationFrame(tick);
+ }
 }
