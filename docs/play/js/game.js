@@ -11,7 +11,7 @@ import {HUD} from './hud.js';
 
 initCapture();
 const weather={day:-1,events:[],intensity:0,wet:0,phase:'dry'},rainGray=new THREE.Color(0x717e88);
-const economyDiagnostic=['economy','night','weather','creatures'].includes(new URLSearchParams(location.search).get('smoke')),economyIssues=[];
+const economyDiagnostic=['economy','night','weather','creatures','recovery'].includes(new URLSearchParams(location.search).get('smoke')),economyIssues=[];
 if(economyDiagnostic){
  if(new URLSearchParams(location.search).has('silent')){window.AudioContext=undefined;window.webkitAudioContext=undefined;}
  for(const level of ['warn','error']){const original=console[level].bind(console);console[level]=(...args)=>{economyIssues.push({level,message:args.map(String).join(' ')});original(...args);};}
@@ -93,7 +93,8 @@ document.getElementById('tale').textContent='The tale of '+character.name+' the 
 const dismiss=()=>intro.classList.add('dismissed');
 let introTimer;
 const scene=new THREE.Scene();scene.background=new THREE.Color(0x080f22);scene.fog=new THREE.Fog(0x080f22,22,85);
-const renderer=new THREE.WebGLRenderer({antialias:true});
+// Capture diagnostics opt in; normal play keeps the default discardable buffer.
+const renderer=new THREE.WebGLRenderer({antialias:true,preserveDrawingBuffer:new URLSearchParams(location.search).get('capture')==='1'});
 renderer.setClearColor(0x080f22);renderer.outputColorSpace=THREE.SRGBColorSpace;
 renderer.domElement.setAttribute('aria-label','The inn, square and clearing. WASD move, Shift run, click attack, drag orbit, scroll zoom, L save log, Escape title.');
 document.body.prepend(renderer.domElement);
@@ -601,7 +602,15 @@ if(helpFoot){const row=document.createElement('div');row.className='hud-help-row
 function updateBars(){HUD.setHealth(playerHP,stats.hp);}
 updateBars();
 const kit=ABILITIES[character.class],spentCombat=new Set(),spentCamp=new Set();
-let focus=2,guard=null,quarry=false;
+let focus=2,guard=null,quarry=false,combatActive=false;
+function renewCombat(){
+ spentCombat.clear();quarry=false;if(guard?.ability.cost==='combat')guard=null;combatActive=false;refreshAbilities();
+}
+function updateCombatEnd(){
+ const engaged=!inInn&&!inSquare&&townDistance(actor.position.x,actor.position.z)>=TOWN_SAFE_RADIUS&&enemies.some(e=>e.alive&&e.aggro&&e.group.position.distanceTo(actor.position)<=55);
+ if(engaged){combatActive=true;return;}
+ if(combatActive){renewCombat();log('COMBAT','The clearing is still. Combat abilities renewed.');}
+}
 HUD.setAbilities(kit);
 function abilityState(a){
  if(spentCombat.has(a.key)||spentCamp.has(a.key))return 'spent';
@@ -850,7 +859,7 @@ function damageGoblin(amount,crit,goblin){
 function killGoblin(goblin){
  if(!goblin.alive)return;if(!goblin.data.wolf){dropGoblinLoot(goblin);bountyKill();}
  goblin.alive=false;goblin.state='dead';goblin.deadClock=0;goblin.rootSeconds=0;
- if(enemies.every(e=>!e.alive)){spentCombat.clear();quarry=false;guard=null;refreshAbilities();log('COMBAT','The clearing is still. Combat abilities renewed.');}
+  updateCombatEnd();
  playGoblin('death',goblin);
  goblin.group.traverse(object=>{for(const material of (Array.isArray(object.material)?object.material:object.material?[object.material]:[])){material.transparent=true;goblin.materials.includes(material)||goblin.materials.push(material);}});
  log('COMBAT','The '+goblin.data.label+' falls.');updateBars();
@@ -902,6 +911,7 @@ function updateGoblin(dt,goblin){
   }
   return;
  }
+ goblin.group.visible=!inInn;
  if(inInn||inSquare||townDistance(actor.position.x,actor.position.z)<TOWN_SAFE_RADIUS){resetEnemyHome(goblin);return;}
  if(goblinData.wolf){updateWolf(dt,goblin);return;}
  if(goblin.stagger>0){goblin.stagger-=dt;return;}
@@ -1154,6 +1164,7 @@ function tick(now){
  updateAttack(dt);
  simulate(movementIntent(),keys.has('ShiftLeft')||keys.has('ShiftRight'),dt);
  for(const enemy of enemies)updateGoblin(dt,enemy);
+ updateCombatEnd();
  updateProjectiles(dt);
  if(!resting)advanceWorldTime(clockDelta);restPrompt.hidden=!canRest();advanceMeteors(dt);advanceDistant(dt);advanceMarsh(dt);advanceClouds(dt);advanceWildlife(dt);advanceAmbience(dt);advanceFarm(dt);advanceKeeper(dt);advanceCat(dt);advanceRoutines(dt);advanceCompany(dt);advanceTownVisits(dt);advanceEconomy(dt);advanceSurvival(dt);advanceLoot(dt);advanceRumors(dt);advanceHammer(dt);advanceTownSounds(dt);updateView(dt);updateEnemyPlates();innCutaway(performance.now()/1000);squareAtmosphere();renderer.render(scene,camera);frame=requestAnimationFrame(tick);
 }
@@ -1751,7 +1762,7 @@ async function restAtBed(){
  doorVeil.style.background='#000';doorVeil.style.transition='opacity 450ms';doorVeil.style.opacity='1';
  await new Promise(r=>setTimeout(r,500));
  const passed=(400-worldSeconds+DAY_SECONDS)%DAY_SECONDS||DAY_SECONDS;advanceWorldTime(passed);worldSeconds=400;
- playerHP=stats.hp;focus=2;spentCamp.clear();updateBars();refreshAbilities();
+ playerHP=stats.hp;focus=2;spentCamp.clear();renewCombat();updateBars();refreshAbilities();
  actor.position.set(...innSpawn);view.anchor.copy(actor.position).y+=CAMERA_HEAD_HEIGHT;jumpAirborne=false;jumpVelocity=0;squareAtmosphere();updateView(0);
  writeRest();
  await new Promise(r=>setTimeout(r,250));doorVeil.style.opacity='0';
@@ -1982,7 +1993,7 @@ export function nightVisibilitySmoke(){
 // Commit only after the dawn and restorative state have completed, under the fade.
 function restState(){return {version:SAVE_VERSION,survival:saveSurvival(),day:worldDawns,moon:moonPhase(),seconds:worldSeconds,position:actor.position.toArray(),hp:playerHP,focus,gold,beads:roughBeads,lantern:{owned:lanternOwned,raised:lanternRaised},bounty:{...bounty},character:{...character},camp:[...spentCamp],combat:[...spentCombat]};}
 function writeRest(){try{localStorage.setItem(SAVE_KEY,JSON.stringify(restState()));return true;}catch{return false;}}
-function restoreRest(s){restoreSurvival(s.survival);worldDawns=s.day;worldSeconds=s.seconds;playerHP=Math.min(stats.hp,s.hp);focus=s.focus;gold=s.gold;roughBeads=s.beads;lanternOwned=s.lantern.owned;lanternRaised=s.lantern.raised;Object.assign(bounty,s.bounty);spentCamp.clear();spentCombat.clear();for(const k of s.combat)if(kit.some(a=>a.key===k))spentCombat.add(k);inInn=true;interiorKind='inn';actor.position.set(...innSpawn);view.anchor.copy(actor.position).y+=CAMERA_HEAD_HEIGHT;shopPanel.querySelector('[data-trade=lantern]').disabled=lanternOwned;updateBars();refreshAbilities();economyHUD();updateCarriedLantern();squareAtmosphere();updateView(0);}
+function restoreRest(s){restoreSurvival(s.survival);worldDawns=s.day;worldSeconds=s.seconds;playerHP=Math.min(stats.hp,s.hp);focus=s.focus;gold=s.gold;roughBeads=s.beads;lanternOwned=s.lantern.owned;lanternRaised=s.lantern.raised;Object.assign(bounty,s.bounty);spentCamp.clear();renewCombat();inInn=true;interiorKind='inn';actor.position.set(...innSpawn);view.anchor.copy(actor.position).y+=CAMERA_HEAD_HEIGHT;shopPanel.querySelector('[data-trade=lantern]').disabled=lanternOwned;updateBars();refreshAbilities();economyHUD();updateCarriedLantern();squareAtmosphere();updateView(0);}
 
 // Quiet survival: proximity belongs to the actor, never the camera. No save interaction here.
 const FIRE_SECONDS=300;
@@ -2402,4 +2413,28 @@ if(new URLSearchParams(location.search).get('smoke')==='creatures'){
  const result=command==='stage'?await creatureRigStage(species,distance):command==='animation'?await creatureAnimationSmoke():command==='wolf'?wolfSmoke():command==='plates'?plateSmoke():command==='bounty'?bountySmoke():command==='rain'?await rainShoreSmoke():command==='environment'?environmentSmoke():command==='save'?survivalInitialRest():await creatureRigReport();el.textContent=JSON.stringify(result);
  }catch(error){el.textContent=JSON.stringify({error:String(error)});}
  });
+}
+
+// Explicit diagnostics exercise production combat/rest paths without changing the save schema.
+export async function encounterRecoverySmoke(stage='local'){
+ if(new URLSearchParams(location.search).get('smoke')!=='recovery')return null;
+ await ready;const e=enemies[0];
+ const state=()=>({class:character.class,spent:[...spentCombat],camp:[...spentCamp],ability:abilityState(kit[1]),alive:e.alive,visible:e.group.visible,aggro:e.aggro,hp:e.hp,inside:inInn,version:SAVE_VERSION,continued:!!continuedRest,valid:!!readRest(),issues:[...economyIssues]});
+ const outside=()=>{inInn=false;inSquare=false;playerDead=false;playerHP=stats.hp;actor.position.set(e.home.x,e.group.position.y,e.home.z+1);squareAtmosphere();for(const enemy of enemies)updateGoblin(0,enemy);updateCombatEnd();};
+ if(stage==='local'){
+  if(!e.alive)updateGoblin(RESPAWN_SECONDS,e);outside();useAbility(2);if(character.class==='Warrior')damagePlayer(1,false);const spent=state();
+  damageGoblin(e.hp,false,e);updateCombatEnd();return {spent,ended:state(),otherLiving:enemies.filter(o=>o.alive).length};
+ }
+ if(stage==='rest'){
+  if(!e.alive)updateGoblin(RESPAWN_SECONDS,e);outside();useAbility(2);if(character.class==='Warrior')damagePlayer(1,false);const spent=state();
+  inInn=true;interiorKind='inn';actor.position.set(...innSpawn);squareAtmosphere();await restAtBed();return {spent,rested:state(),saved:readRest()};
+ }
+ if(stage==='respawn-start'){
+  if(!e.alive)updateGoblin(RESPAWN_SECONDS,e);outside();damageGoblin(e.hp,false,e);inInn=true;interiorKind='inn';actor.position.set(...innSpawn);squareAtmosphere();return state();
+ }
+ if(stage==='respawn-exit'){
+  const indoors=state();outside();scene.updateMatrixWorld(true);const chest=e.group.position.clone().add(new THREE.Vector3(0,e.data.model.height*.5,0));
+  const ray=new THREE.Raycaster(chest.clone().add(new THREE.Vector3(0,0,4)),new THREE.Vector3(0,0,-1));const hits=ray.intersectObject(e.group,true).length,before=e.hp;damageGoblin(1,false,e);updateView(1);renderer.render(scene,camera);return {indoors,outdoors:state(),rayHits:hits,damage:before-e.hp};
+ }
+ return state();
 }
