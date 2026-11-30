@@ -140,6 +140,14 @@ function terrainHeight(x,z){
  const a=terrainHeights[k],b=terrainHeights[k+1],c=terrainHeights[k+GRID+1],d=terrainHeights[k+GRID+2];
  return u+v<=1?a+(b-a)*u+(c-a)*v:d+(c-d)*(1-u)+(b-d)*(1-v);
 }
+
+// Old weathered ground, never an encounter. World-space only; no session/save state.
+const oldMark={x:-710,z:-380,rx:88,rz:64};
+function markRadius(x,z){return Math.hypot((x-oldMark.x)/oldMark.rx,(z-oldMark.z)/oldMark.rz);}
+function markWeight(x,z){const r=markRadius(x,z),edge=.045*Math.sin(x*.091+z*.057)+.035*Math.sin(z*.16-x*.043);return 1-smooth((r+edge-.56)/.44);}
+function markQuiet(x,z){return 1-smooth((Math.hypot((x-oldMark.x)/110,(z-oldMark.z)/90)-1)/.65);}
+const markAsh=new THREE.Color(0x41413b),markLichen=new THREE.Color(0x696e50);
+
 const terrainGeo=new THREE.PlaneGeometry(WORLD_SIZE,WORLD_SIZE,GRID,GRID);terrainGeo.rotateX(-Math.PI/2);
 const vertices=terrainGeo.attributes.position,colors=new Float32Array(vertices.count*3),paint=new THREE.Color();
 for(let i=0;i<vertices.count;i++){
@@ -147,7 +155,7 @@ for(let i=0;i<vertices.count;i++){
  const slope=Math.hypot(rawHeight(x+3,z)-rawHeight(x-3,z),rawHeight(x,z+3)-rawHeight(x,z-3))/6;
  let color=h>165?0xd9e0d4:slope>1||h>75?0x747d79:h<.2?0xb6aa7e:z>170?0x375b4c:0x78855a;
  if(h>.2&&h<30&&Math.abs(x-80)<210&&Math.abs(z)<160)color=(Math.floor(x/34)+Math.floor(z/45))%3===0?0xb39a59:0x8c935e;
- paint.setHex(color).offsetHSL(.009*Math.sin(x*.41+z*.19),.018*Math.sin(z*.33-x*.27),0).multiplyScalar(.94+.045*Math.sin(x*.08)*Math.sin(z*.07)+.035*Math.sin(x*.47+z*.39));paint.toArray(colors,i*3);
+ paint.setHex(color).offsetHSL(.009*Math.sin(x*.41+z*.19),.018*Math.sin(z*.33-x*.27),0).multiplyScalar(.94+.045*Math.sin(x*.08)*Math.sin(z*.07)+.035*Math.sin(x*.47+z*.39));const burn=markWeight(x,z);if(burn>0){paint.lerp(markAsh,burn*(.78+.12*Math.sin(x*.13)*Math.sin(z*.11)));if(burn<.55)paint.lerp(markLichen,.18*burn);}paint.toArray(colors,i*3);
 }
 terrainGeo.setAttribute('color',new THREE.BufferAttribute(colors,3));terrainGeo.computeVertexNormals();
 const rainGroundMaterial=new THREE.MeshStandardMaterial({vertexColors:true,roughness:1});
@@ -172,6 +180,19 @@ for(let n=0;n<12000&&treeSites.length<2200;n++){
 const trunks=new THREE.InstancedMesh(new THREE.CylinderGeometry(.3,.5,1,5),new THREE.MeshStandardMaterial({color:0x655746,roughness:1}),treeSites.length);
 const crowns=new THREE.InstancedMesh(new THREE.ConeGeometry(2.8,1,7),new THREE.MeshStandardMaterial({color:0x23584e,roughness:1}),treeSites.length);
 const dummy=new THREE.Object3D();treeSites.forEach(([x,y,z,h],i)=>{dummy.position.set(x,y+h*.25,z);dummy.scale.set(1,h*.5,1);dummy.updateMatrix();trunks.setMatrixAt(i,dummy.matrix);dummy.position.y=y+h*.66;dummy.scale.set(h/8,h*.75,h/8);dummy.updateMatrix();crowns.setMatrixAt(i,dummy.matrix);});outdoor.add(trunks,crowns);
+
+// Worn stumps and snapped limbs. Fixed arithmetic, not the shared scenery RNG.
+const markWood=new THREE.MeshStandardMaterial({color:0x373a35,roughness:1});
+const markStumps=new THREE.InstancedMesh(new THREE.CylinderGeometry(.2,.58,1,5),markWood,19);
+const markLimbs=new THREE.InstancedMesh(new THREE.CylinderGeometry(.07,.22,1,5),markWood,19);
+const markRoots=[],markPose=new THREE.Object3D();
+for(let i=0;i<19;i++){
+ const a=i*2.399963,r=Math.sqrt((i+.5)/19)*.79,x=oldMark.x+Math.cos(a)*oldMark.rx*r,z=oldMark.z+Math.sin(a)*oldMark.rz*r,y=terrainHeight(x,z),h=1.6+(i*7%13)*.28;
+ markRoots.push([x,y,z]);markPose.position.set(x,y+h*.5,z);markPose.rotation.set(.07*Math.sin(i),i*.7,.09*Math.cos(i));markPose.scale.set(1,h,1);markPose.updateMatrix();markStumps.setMatrixAt(i,markPose.matrix);
+ markPose.position.set(x+.38,y+h*.65,z);markPose.rotation.set(.45,i*.7,1.15);markPose.scale.set(1,1.3+(i%3)*.35,1);markPose.updateMatrix();markLimbs.setMatrixAt(i,markPose.matrix);
+}
+for(const mesh of [markStumps,markLimbs]){mesh.raycast=()=>{};outdoor.add(mesh);}
+
 // Broken stone shell on the western hills; interior detail intentionally deferred.
 const ruin=new THREE.InstancedMesh(new THREE.BoxGeometry(2,2,1.5),new THREE.MeshStandardMaterial({color:0x777d70,roughness:1}),32);
 for(let i=0;i<32;i++){const a=i/32*Math.PI*2,x=-460+Math.cos(a)*10,z=20+Math.sin(a)*10;dummy.position.set(x,terrainHeight(x,z)+1+(i%3)*.25,z);dummy.scale.set(i===0||i===1||i===31?0:1,1+(i%3)*.25,1);dummy.rotation.y=-a;dummy.updateMatrix();ruin.setMatrixAt(i,dummy.matrix);}outdoor.add(ruin);
@@ -1588,14 +1609,14 @@ function advanceMeadowAnimals(dt){for(const a of meadowAnimals){
  const grazing=!a.scared&&Math.sin(wildlifeTime*.22+a.phase)>.12,speed=grazing?0:a.scared?3.5:.55;
  if(a.scared)a.yaw=Math.atan2(a.x-actor.position.x,a.z-actor.position.z);else a.yaw+=Math.sin(wildlifeTime*.13+a.phase)*dt*.23;
  const nx=a.x+Math.sin(a.yaw)*speed*dt,nz=a.z+Math.cos(a.yaw)*speed*dt;
- if(Math.hypot(nx-a.homeX,nz-a.homeZ)<18&&terrainHeight(nx,nz)>1&&riverDistance(nx,nz)>32&&pathDistance(nx,nz)>7&&townDistance(nx,nz)>55){a.x=nx;a.z=nz;}else a.yaw+=Math.PI*.65;
+ if(markQuiet(nx,nz)===0&&Math.hypot(nx-a.homeX,nz-a.homeZ)<18&&terrainHeight(nx,nz)>1&&riverDistance(nx,nz)>32&&pathDistance(nx,nz)>7&&townDistance(nx,nz)>55){a.x=nx;a.z=nz;}else a.yaw+=Math.PI*.65;
  poseAnimal(a,dt,grazing?'graze':a.scared?'run':'walk');
 }}
 let wildlifeTime=0;
 const wildlifeStats={roadViolations:0,townViolations:0,birdClearance:Infinity};
 const wildlifePose=new THREE.Object3D(),wildlifeRootPose=new THREE.Object3D();
 function wildPart(mesh,index,x,y,z,sx,sy,sz,rx=0,rz=0){wildlifePose.position.set(x,y,z);wildlifePose.scale.set(sx,sy,sz);wildlifePose.rotation.set(rx,0,rz);wildlifePose.updateMatrix();mesh.setMatrixAt(index,new THREE.Matrix4().multiplyMatrices(wildlifeRootPose.matrix,wildlifePose.matrix));}
-function deerAllowed(x,z){return x>-170&&x<270&&z>245&&z<550&&townDistance(x,z)>120&&pathDistance(x,z)>10&&terrainHeight(x,z)>1&&riverDistance(x,z)>32;}
+function deerAllowed(x,z){return markQuiet(x,z)===0&&x>-170&&x<270&&z>245&&z<550&&townDistance(x,z)>120&&pathDistance(x,z)>10&&terrainHeight(x,z)>1&&riverDistance(x,z)>32;}
 function advanceWildlife(dt){wildlifeTime+=dt;advanceMeadowAnimals(dt);let antler=0;
  for(let i=0;i<herd.length;i++){const d=herd[i],threat=enemies.filter(e=>e.data.wolf&&e.alive&&e.aggro).map(e=>e.group.position).concat([actor.position]).sort((a,b)=>Math.hypot(d.x-a.x,d.z-a.z)-Math.hypot(d.x-b.x,d.z-b.z))[0],distance=inInn?Infinity:Math.hypot(d.x-threat.x,d.z-threat.z);if(distance<18)d.scared=6;else d.scared=Math.max(0,d.scared-dt);
  const fleeing=d.scared>0,grazing=!fleeing&&Math.sin(wildlifeTime*.22+d.phase)>.12;
@@ -1629,8 +1650,8 @@ function createAmbience(context){if(!context)return null;try{const buffer=contex
  }catch{return null;}}
 function unlockAmbience(){if(omenUnlocked&&omenAudio&&!ambience)ambience=createAmbience(omenAudio);}
 window.addEventListener('pointerdown',unlockAmbience);window.addEventListener('keydown',unlockAmbience);
-function ambientTargets(x,z,inside){return {wind:inside?.0012:.009*(1-.94*chapelQuiet(x,z)),river:inside?0:.018*(1-smooth((riverDistance(x,z)-22)/80)),coast:inside?0:.022*smooth((x-460)/130),birds:inside?0:.014*(1-chapelQuiet(x,z))*smooth((z-65)/100)*(1-smooth((x-420)/130))*(1-smooth((z-570)/130))};}
-function advanceAmbience(dt){ambientClock+=dt;unlockAmbience();if(!ambience)return;try{const a=ambience,c=a.context,t=c.currentTime,w=ambientTargets(actor.position.x,actor.position.z,inInn);a.targets=w;for(const k of ['wind','river','coast']){a.buses[k].gain.gain.setTargetAtTime(w[k]*(.94+.06*Math.sin(ambientClock*.31)),t,1.5);}a.birds.gain.setTargetAtTime(w.birds,t,1.5);chirpWait-=dt;
+function ambientTargets(x,z,inside){const held=inside?0:markQuiet(x,z);return {wind:inside?.0012:.009*(1-.94*chapelQuiet(x,z))*(1-.78*held),river:inside?0:.018*(1-smooth((riverDistance(x,z)-22)/80)),coast:inside?0:.022*smooth((x-460)/130),birds:inside?0:.014*(1-held)*(1-chapelQuiet(x,z))*smooth((z-65)/100)*(1-smooth((x-420)/130))*(1-smooth((z-570)/130))};}
+function advanceAmbience(dt){ambientClock+=dt;unlockAmbience();if(!ambience)return;try{const a=ambience,c=a.context,t=c.currentTime,w=ambientTargets(actor.position.x,actor.position.z,inInn);a.targets=w;for(const k of ['wind','river','coast']){a.buses[k].gain.gain.setTargetAtTime(w[k]*(.94+.06*Math.sin(ambientClock*.31)*(1-markQuiet(actor.position.x,actor.position.z))),t,1.5);}a.birds.gain.setTargetAtTime(w.birds,t,1.5);chirpWait-=dt;
  if(chirpWait<=0){chirpWait=5+4*(.5+.5*Math.sin(ambientClock*1.71));if(w.birds>.002&&c.state==='running'){for(let i=0;i<2;i++){const o=c.createOscillator(),g=c.createGain(),start=t+i*.19,f=1800+700*(.5+.5*Math.sin(ambientClock*2.13+i));o.type='sine';o.frequency.setValueAtTime(f,start);o.frequency.exponentialRampToValueAtTime(f*1.4,start+.09);g.gain.setValueAtTime(0,start);g.gain.linearRampToValueAtTime(.22,start+.025);g.gain.exponentialRampToValueAtTime(.001,start+.16);o.connect(g);g.connect(a.birds);o.start(start);o.stop(start+.18);o.onended=()=>{o.disconnect();g.disconnect();};}a.chirps++;}}
  }catch{}}
 export function ambientReport(){return {unlocked:omenUnlocked,state:ambience?.context.state||'unavailable',buses:ambience?Object.fromEntries(Object.entries(ambience.buses).map(([k,b])=>[k,{loop:b.source.loop,gain:b.gain.gain.value,filter:b.filter.type}])):{},targets:ambience?.targets,chirps:ambience?.chirps||0,noAudioFallback:createAmbience(null)===null,zoneSamples:[['forest',0,330],['river',163,-140],['coast',550,28]].map(([zone,x,z])=>({zone,x,z,...ambientTargets(x,z,false)})),interior:ambientTargets(0,0,true)};}
@@ -2565,4 +2586,18 @@ if(new URLSearchParams(location.search).get('smoke')==='quest'){
    el.textContent=JSON.stringify(result);
   }catch(error){el.textContent=JSON.stringify({error:String(error)});}
  });
+}
+
+
+// Explicit, unsaved diagnostic. No production camera or movement changes.
+export function markReport(){return {center:{...oldMark},quiet:{inner:[110,90],outer:[181.5,148.5]},stumps:markStumps.count,limbs:markLimbs.count,rootError:Math.max(...markRoots.map(([x,y,z])=>Math.abs(y-terrainHeight(x,z)))),townDistance:townDistance(oldMark.x,oldMark.z),ruinDistance:Math.hypot(oldMark.x+449,oldMark.z-20),roadDistance:pathDistance(oldMark.x,oldMark.z),marshDistance:Math.hypot(oldMark.x-390,oldMark.z-390),dragonFlightHorizontalClearance:segmentDistance(oldMark.x,oldMark.z,[-620,-780],[620,-780])-88,saveVersion:SAVE_VERSION,animalsInQuiet:[...herd,...meadowAnimals].filter(a=>markQuiet(a.x,a.z)>0).length,centerDeerAllowed:deerAllowed(oldMark.x,oldMark.z),normalDeerAllowed:deerAllowed(0,330),samples:[0,100,150,200,260].map(dx=>({dx,quiet:markQuiet(oldMark.x+dx,oldMark.z),...ambientTargets(oldMark.x+dx,oldMark.z,false)})),audio:ambientReport(),issues:[...economyIssues]};}
+export async function markStage(distance=18,range=125){
+ if(new URLSearchParams(location.search).get('smoke')!=='quest')return null;
+ await ready;cancelAnimationFrame(frame);inInn=false;playerDead=false;resting=false;worldSeconds=650;
+ actor.position.set(oldMark.x+range,terrainHeight(oldMark.x+range,oldMark.z),oldMark.z);
+ const target=new THREE.Vector3(oldMark.x,terrainHeight(oldMark.x,oldMark.z)+1,oldMark.z),dir=target.clone().sub(actor.position.clone().add(new THREE.Vector3(0,CAMERA_HEAD_HEIGHT,0))).normalize();
+ view.distance=distance;view.targetDistance=distance;view.yaw=Math.atan2(-dir.x,-dir.z);view.pitch=distance>=6?.3:-Math.asin(dir.y);view.anchor.copy(actor.position).y+=CAMERA_HEAD_HEIGHT;updateView(1);squareAtmosphere();advanceAmbience(0);camera.updateMatrixWorld(true);scene.updateMatrixWorld(true);renderer.render(scene,camera);
+ const samples=[];
+ for(let x=oldMark.x-60;x<=oldMark.x+60;x+=12)for(let z=oldMark.z-40;z<=oldMark.z+40;z+=10){const p=new THREE.Vector3(x,terrainHeight(x,z)+.1,z),q=p.clone().project(camera);let clear=true;for(let k=1;k<120;k++){const t=k/120,v=camera.position.clone().lerp(p,t);if(v.y<terrainHeight(v.x,v.z)){clear=false;break;}}if(clear&&q.z>-1&&q.z<1&&Math.abs(q.x)<1&&Math.abs(q.y)<1)samples.push([x,z]);}
+ return {...markReport(),distance,range,camera:camera.position.toArray(),visibleSurfaceSamples:samples.length,drawCalls:renderer.info.render.calls,triangles:renderer.info.render.triangles,shadows:renderer.shadowMap.enabled};
 }
