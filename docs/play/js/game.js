@@ -273,7 +273,7 @@ function outdoorMove(direction,speed,dt){
  if(!jumpAirborne)p.y=playerGround(p.x,p.z);
  for(const door of townDoors)if(Math.hypot(p.x-door.outside[0],p.z-door.outside[1])<.85){enterInterior(door.kind);break;}
 }
-function resetEnemyHome(enemy){enemy.aggro=false;enemy.state='idle';enemy.attackT=0;enemy.attackHit=false;enemy.group.position.set(enemy.home.x,terrainHeight(enemy.home.x,enemy.home.z),enemy.home.z);playGoblin('idle',enemy);}
+function resetEnemyHome(enemy){enemy.plateUntil=0;enemy.aggro=false;enemy.state='idle';enemy.attackT=0;enemy.attackHit=false;enemy.group.position.set(enemy.home.x,terrainHeight(enemy.home.x,enemy.home.z),enemy.home.z);playGoblin('idle',enemy);}
 function settleEnemy(enemy){const p=enemy.group.position;if(townDistance(p.x,p.z)<TOWN_SAFE_RADIUS||terrainHeight(p.x,p.z)<=-.65)resetEnemyHome(enemy);p.y=terrainHeight(p.x,p.z);}
 
 const moon=new THREE.Mesh(new THREE.SphereGeometry(3,16,12),new THREE.MeshBasicMaterial({color:0xe4edff,fog:false}));
@@ -1072,14 +1072,24 @@ function simulate(direction,running,dt){
 }
 const offset=new THREE.Vector3(),anchorTarget=new THREE.Vector3();
 const platePosition=new THREE.Vector3();
-function updateEnemyPlates(){
- // Clip-space depth rejects behind-camera points instead of mirroring them.
- HUD.setEnemies(enemies.map((e,i)=>{
-  platePosition.copy(e.group.position);platePosition.y+=e.data.model.height+.35;platePosition.project(camera);
-  return {id:String(i),name:e.data.name,hp:e.hp,max:e.data.hp,x:(platePosition.x+1)*innerWidth/2,y:(1-platePosition.y)*innerHeight/2,
-   visible:!inInn&&!inSquare&&platePosition.z>=-1&&platePosition.z<=1&&Math.abs(platePosition.x)<=1.15&&Math.abs(platePosition.y)<=1.15,
-   opacity:e.alive?1:e.deadClock===null?0:Math.max(0,1-e.deadClock/GOBLIN_FADE_SECONDS)};
- }));
+const PLATE_NEAR=12,PLATE_GRACE_MS=2000;
+function enemyPlateEligible(e,now=performance.now()){
+ if(!e.alive||inInn||inSquare)return false;
+ if(e.aggro||Math.hypot(actor.position.x-e.group.position.x,actor.position.z-e.group.position.z)<=PLATE_NEAR){e.plateUntil=now+PLATE_GRACE_MS;return true;}
+ return now<(e.plateUntil||0);
+}
+function updateEnemyPlates(now=performance.now()){
+ const rows=[];let projected=0,eligible=0,hiddenUpdates=0;
+ enemies.forEach((e,i)=>{
+  if(!enemyPlateEligible(e,now)){
+   // A hidden row needs a DOM write only on the transition, never a projection.
+   if(e.plateShown){rows.push({id:String(i),visible:false,opacity:0,x:0,y:0,name:e.data.name,hp:e.hp,max:e.data.hp});hiddenUpdates++;}e.plateShown=false;return;
+  }
+  eligible++;projected++;platePosition.copy(e.group.position);platePosition.y+=e.data.model.height+.35;platePosition.project(camera);
+  const visible=platePosition.z>=-1&&platePosition.z<=1&&Math.abs(platePosition.x)<=1.15&&Math.abs(platePosition.y)<=1.15;
+  if(visible||e.plateShown)rows.push({id:String(i),name:e.data.name,hp:e.hp,max:e.data.hp,x:(platePosition.x+1)*innerWidth/2,y:(1-platePosition.y)*innerHeight/2,visible,opacity:1});e.plateShown=visible;
+ });
+ HUD.setEnemies(rows);return {total:enemies.length,eligible,projected,hiddenUpdates,writes:rows.length};
 }
 function updateView(dt){
  anchorTarget.copy(actor.position).y+=CAMERA_HEAD_HEIGHT;
@@ -2106,4 +2116,21 @@ export function skillSmoke(){
 export function combatSample(stage='inn',seconds=600){
  cancelAnimationFrame(frame);const points={inn:[-43.2,-6.5,'inn'],chamber:[120,4,'ruin'],bridge:[163,-140],harbor:[550,28],'marsh approach':[550,490],'south road':[80,160],clearing:[80,320],square:[80,0],tavern:[40,2,'tavern'],forest:[-150,65]};
  const [x,z,kind]=points[stage];worldSeconds=seconds;inInn=!!kind;interiorKind=kind||'inn';actor.position.set(x,kind?0:playerGround(x,z),z);view.yaw=0;view.pitch=.3;view.distance=18;view.targetDistance=18;squareAtmosphere();updateView(1);squareAtmosphere();renderer.render(scene,camera);return {stage,seconds,calls:renderer.info.render.calls,triangles:renderer.info.render.triangles,terrainError:Math.abs(actor.position.y-(kind?0:playerGround(x,z))),shadows:renderer.shadowMap.enabled};
+}
+
+export function plateSmoke(){
+ cancelAnimationFrame(frame);const saved={p:actor.position.clone(),inside:inInn,square:inSquare,kind:interiorKind},old=enemies.map(e=>({e,p:e.group.position.clone(),hp:e.hp,alive:e.alive,aggro:e.aggro,state:e.state,until:e.plateUntil})),out={threshold:PLATE_NEAR,graceMs:PLATE_GRACE_MS};
+ try{inInn=true;actor.position.set(...innSpawn);out.inn=updateEnemyPlates(10000);inInn=false;inSquare=false;actor.position.set(80,terrainHeight(80,160),160);for(const e of enemies){e.alive=true;e.aggro=false;e.plateUntil=0;}
+ const e=enemies[0];e.group.position.set(80,actor.position.y,180);out.far=enemyPlateEligible(e,10000);e.group.position.z=172;out.near=enemyPlateEligible(e,10000);e.group.position.z=172.2;out.grace=enemyPlateEligible(e,11999);out.expired=enemyPlateEligible(e,12001);
+ e.group.position.z=190;e.aggro=true;out.engagedBeyondNear=enemyPlateEligible(e,13000);out.stable=[];for(const d of [11.9,12.1,30,12.2]){e.group.position.z=160+d;out.stable.push(enemyPlateEligible(e,13001));}
+ e.alive=false;out.dead=enemyPlateEligible(e,13002);e.alive=true;resetEnemyHome(e);actor.position.set(80,terrainHeight(80,64.1),64.1);e.group.position.set(72,terrainHeight(72,70),70);updateGoblin(0,e);out.firstRoad={townDistance:townDistance(actor.position.x,actor.position.z),enemyDistance:actor.position.distanceTo(e.group.position),aggro:e.aggro,eligible:enemyPlateEligible(e,14000)};
+ e.aggro=true;e.group.position.set(80,actor.position.y,0);actor.position.set(80,terrainHeight(80,100),100);updateGoblin(0,e);out.leashed={aggro:e.aggro,eligible:enemyPlateEligible(e,14001)};
+ actor.position.set(80,terrainHeight(80,160),160);enemies.forEach((a,i)=>{a.aggro=i===1;a.plateUntil=0;a.group.position.set(80,actor.position.y,160+(i===0?10:30+i));});out.mixed=enemies.map(e=>enemyPlateEligible(e,20000));out.work=updateEnemyPlates(20000);out.issues=[...economyIssues];return out;
+ }finally{for(const o of old){o.e.group.position.copy(o.p);Object.assign(o.e,{hp:o.hp,alive:o.alive,aggro:o.aggro,state:o.state,plateUntil:o.until});}actor.position.copy(saved.p);inInn=saved.inside;inSquare=saved.square;interiorKind=saved.kind;squareAtmosphere();updateView(1);updateEnemyPlates();}
+}
+export function combatFeatureCost(stage='forest',seconds=600,shot=false){
+ const sample=combatSample(stage,seconds),pair=enemies.filter(e=>e.data.wolf),vis=pair.map(e=>e.group.visible);pair.forEach(e=>e.group.visible=false);renderer.render(scene,camera);const withoutWolves=renderer.info.render.calls;pair.forEach((e,i)=>e.group.visible=vis[i]);
+ let projectile=null;if(shot){projectile=new THREE.Mesh(new THREE.SphereGeometry(.13,8,6),new THREE.MeshBasicMaterial({color:0xe7dbb7}));projectile.position.copy(actor.position).add(new THREE.Vector3(0,1.3,-3));scene.add(projectile);renderer.render(scene,camera);}
+ const withProjectile=shot?renderer.info.render.calls:sample.calls;if(projectile){scene.remove(projectile);projectile.geometry.dispose();projectile.material.dispose();}
+ return {...sample,withoutWolves,wolfDelta:sample.calls-withoutWolves,withProjectile,projectileDelta:withProjectile-sample.calls,plates:updateEnemyPlates(),plateDrawDelta:0};
 }
