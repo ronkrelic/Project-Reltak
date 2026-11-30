@@ -72,14 +72,15 @@ function readRest(){try{const s=JSON.parse(localStorage.getItem(SAVE_KEY));
  if(!s.survival||!Array.isArray(s.survival.fires)||s.survival.fires.length!==3||s.survival.fires.some(v=>!Number.isFinite(v)||v<0))return null;
  if(s.version===2){if(!s.survival.supplies||['berries','roots','mushrooms','fish'].some(k=>!integer(s.survival.supplies[k],Number.MAX_SAFE_INTEGER)))return null;
  s.inventory={stacks:{...s.survival.supplies,bead:s.beads,lantern:s.lantern.owned?1:0},instances:[],serial:0};s.progress={quest:{stage:'unread',flight:null,starts:0,cries:0,minimum:null},horse:{trust:0,feeds:0},ruin:[]};s.version=3;}
- if(!s.inventory||!s.inventory.stacks||Array.isArray(s.inventory.stacks)||Object.entries(s.inventory.stacks).some(([k,v])=>!['berries','roots','mushrooms','fish','cooked-fish','berry-mash','root-stew','mushroom-skewer','remedy','tonic','lantern','bead'].includes(k)||!integer(v,Number.MAX_SAFE_INTEGER))||!Array.isArray(s.inventory.instances)||s.inventory.instances.length||!integer(s.inventory.serial,Number.MAX_SAFE_INTEGER))return null;
- const p=s.progress;if(!p||!['unread','heard','asked','waiting','flying','complete'].includes(p.quest?.stage)||(!Number.isFinite(p.horse?.trust)||p.horse.trust<0||p.horse.trust>4)||!integer(p.horse?.feeds,Number.MAX_SAFE_INTEGER)||!Array.isArray(p.ruin)||p.ruin.some(i=>!integer(i,4)))return null;
+ if(!s.inventory||!s.inventory.stacks||Array.isArray(s.inventory.stacks)||Object.entries(s.inventory.stacks).some(([k,v])=>!Object.hasOwn(itemDefinitions,k)||!itemDefinitions[k].stackable||!integer(v,Number.MAX_SAFE_INTEGER))||!Array.isArray(s.inventory.instances)||!integer(s.inventory.serial,Number.MAX_SAFE_INTEGER))return null;
+ const ids=new Set();if(s.inventory.instances.some(i=>!i||!Object.hasOwn(itemDefinitions,i.id)||itemDefinitions[i.id].stackable||!integer(i.uid,s.inventory.serial)||i.uid<1||ids.has(i.uid)||!ids.add(i.uid)))return null;
+ const p=s.progress;if(!p||!integer(p.quest?.starts,Number.MAX_SAFE_INTEGER)||!integer(p.quest?.cries,Number.MAX_SAFE_INTEGER)||(p.quest.minimum!==null&&!Number.isFinite(p.quest.minimum))||!['unread','heard','asked','waiting','flying','complete'].includes(p.quest?.stage)||(!Number.isFinite(p.horse?.trust)||p.horse.trust<0||p.horse.trust>4)||!integer(p.horse?.feeds,Number.MAX_SAFE_INTEGER)||!Array.isArray(p.ruin)||p.ruin.some(i=>!integer(i,4)))return null;
  if(p.quest.stage==='flying'&&(!p.quest.flight||!['a','b'].every(k=>Array.isArray(p.quest.flight[k])&&p.quest.flight[k].length===3&&p.quest.flight[k].every(Number.isFinite))||!Number.isFinite(p.quest.flight.t)||!Number.isFinite(p.quest.flight.duration)||p.quest.flight.duration<=0))return null;
  return s;
  }catch{return null;}}
 
 
-const continuedRest=new URLSearchParams(location.search).get('resume')==='1'?readRest():null;
+
 // One ledger. Compatibility views below never retain parallel holdings.
 const itemDefinitions=Object.freeze(Object.fromEntries([
  ['berries','berries','consumable',1,0],['roots','roots','consumable',1,0],['mushrooms','mushrooms','consumable',1,0],['fish','fish','consumable',1,0],
@@ -94,6 +95,7 @@ function inventoryCopy(){return JSON.parse(JSON.stringify(packLedger));}
 const supplies=Object.defineProperties({},Object.fromEntries(['berries','roots','mushrooms','fish'].map(id=>[id,{enumerable:true,get:()=>itemCount(id),set:v=>itemSet(id,v)}])));
 const holdings={get beads(){return itemCount('bead');},set beads(v){itemSet('bead',v);},get lantern(){return itemCount('lantern')>0;},set lantern(v){itemSet('lantern',v?1:0);}};
 
+const continuedRest=new URLSearchParams(location.search).get('resume')==='1'?readRest():null;
 const fallback={name:'Wanderer',race:'Human',class:'Ranger'};
 function loadCharacter(){
  try{
@@ -2670,12 +2672,40 @@ function saveProgress(){const q=westernQuest;return {quest:{stage:q.stage,starts
 function restoreProgress(p){const q=p.quest;Object.assign(westernQuest,q,{minimum:q.minimum??Infinity,flight:q.flight?{...q.flight,a:new THREE.Vector3(...q.flight.a),b:new THREE.Vector3(...q.flight.b)}:null});stableHorse.trust=p.horse.trust;stableHorse.feeds=p.horse.feeds;ruinRead.clear();p.ruin.forEach(i=>ruinRead.add(i));westernPosting.textContent=q.stage==='complete'?westernEcho:westernNotice;}
 var inventoryPanel=document.createElement('section');inventoryPanel.setAttribute('aria-label','Packs and pockets');inventoryPanel.hidden=true;inventoryPanel.style.cssText=economyStyle+'position:fixed;right:18px;top:118px;z-index:65;width:min(420px,calc(100% - 64px));max-height:65%;overflow:auto;font:inherit;font-size:13px;';document.body.append(inventoryPanel);
 const inventoryToggle=document.createElement('button');inventoryToggle.textContent='Packs and pockets · I';inventoryToggle.style.cssText=economyStyle+'position:fixed;right:18px;bottom:18px;z-index:65;font:inherit;font-size:13px';document.body.append(inventoryToggle);
-function renderInventory(){if(!inventoryPanel||inventoryPanel.hidden)return;inventoryPanel.replaceChildren();const title=document.createElement('div');title.textContent='Packs and pockets · Gold '+gold;title.style.marginBottom='8px';inventoryPanel.append(title);const close=document.createElement('button');close.textContent='Close';close.style.cssText=economyStyle;close.onclick=()=>setInventoryOpen(false);inventoryPanel.append(close);const grid=document.createElement('div');grid.style.cssText='display:grid;grid-template-columns:repeat(auto-fit,minmax(112px,1fr));gap:8px;margin-top:8px';inventoryPanel.append(grid);const slots=[...Object.entries(packLedger.stacks).filter(([,n])=>n>0).map(([id,count])=>({id,count})),...packLedger.instances.map(i=>({...i,count:1}))];for(const s of slots){const d=itemDefinitions[s.id],b=document.createElement(d.category==='consumable'?'button':'div');b.textContent=d.name+' · '+s.count;b.style.cssText=economyStyle+'font:inherit;min-height:52px;overflow-wrap:anywhere;';if(d.category==='consumable')b.onclick=()=>useInventoryItem(s.id,s.uid);grid.append(b);}if(!slots.length){const empty=document.createElement('div');empty.textContent='Empty';grid.append(empty);}}
-function setInventoryOpen(open){inventoryPanel.hidden=!open;if(open&&document.pointerLockElement)document.exitPointerLock();renderInventory();}
+var inventoryView='';
+function renderInventory(){if(!inventoryPanel||inventoryPanel.hidden)return;const signature=JSON.stringify([packLedger,gold]);if(signature===inventoryView)return;inventoryView=signature;inventoryPanel.replaceChildren();const title=document.createElement('div');title.textContent='Packs and pockets · Gold '+gold;title.style.marginBottom='8px';inventoryPanel.append(title);const close=document.createElement('button');close.textContent='Close';close.style.cssText=economyStyle;close.onclick=()=>setInventoryOpen(false);inventoryPanel.append(close);const grid=document.createElement('div');grid.style.cssText='display:grid;grid-template-columns:repeat(auto-fit,minmax(112px,1fr));gap:8px;margin-top:8px';inventoryPanel.append(grid);const slots=[...Object.entries(packLedger.stacks).filter(([,n])=>n>0).map(([id,count])=>({id,count})),...packLedger.instances.map(i=>({...i,count:1}))];for(const s of slots){const d=itemDefinitions[s.id],b=document.createElement(d.category==='consumable'?'button':'div');b.textContent=d.name+' · '+s.count;b.style.cssText=economyStyle+'font:inherit;min-height:52px;overflow-wrap:anywhere;';if(d.category==='consumable')b.onclick=()=>useInventoryItem(s.id,s.uid);grid.append(b);}if(!slots.length){const empty=document.createElement('div');empty.textContent='Empty';grid.append(empty);}}
+function setInventoryOpen(open){inventoryView='';inventoryPanel.hidden=!open;if(open&&document.pointerLockElement)document.exitPointerLock();renderInventory();}
 inventoryToggle.onclick=()=>setInventoryOpen(inventoryPanel.hidden);
 window.addEventListener('keydown',e=>{if(e.code==='KeyI'){e.preventDefault();e.stopImmediatePropagation();if(!e.repeat)setInventoryOpen(inventoryPanel.hidden);}else if(e.code==='Escape'&&!inventoryPanel.hidden){e.preventDefault();e.stopImmediatePropagation();setInventoryOpen(false);}},true);
 function useInventoryItem(id,uid){const d=itemDefinitions[id];if(!d||d.category!=='consumable'||!itemCount(id)||playerDead||resting)return false;if(d.hp&&playerHP>=stats.hp&&(!d.focus||focus>=2)||!d.hp&&focus>=2)return false;if(d.stackable)itemChange(id,-1);else{const i=packLedger.instances.findIndex(i=>i.id===id&&i.uid===uid);if(i<0)return false;packLedger.instances.splice(i,1);}playerHP=Math.min(stats.hp,playerHP+d.hp);focus=Math.min(2,focus+d.focus);updateBars();refreshAbilities();economyHUD();return true;}
 export function inventoryReport(){return {definitions:itemDefinitions,inventory:inventoryCopy(),gold,open:!inventoryPanel.hidden,text:inventoryPanel.textContent,progress:saveProgress(),issues:[...economyIssues]};}
 if(continuedRest)restoreRest(continuedRest);
 
-// end packs and pocke
+// Explicit opt-in inventory audit. No automatic writes or production simulation changes.
+
+export async function inventorySmoke(stage='flows'){
+ await ready;cancelAnimationFrame(frame);
+ const place=(x,z,kind='')=>{inInn=!!kind;interiorKind=kind||'inn';inSquare=false;playerDead=false;resting=false;jumpAirborne=false;jumpVelocity=0;actor.position.set(x,kind?0:playerGround(x,z),z);};
+ if(stage==='sleep'){
+  packLedger={stacks:{},instances:[],serial:0};Object.keys(itemDefinitions).forEach((id,i)=>itemSet(id,id==='lantern'?1:i+2));gold=43;
+  Object.assign(westernQuest,{stage:'asked',starts:1,cries:1,minimum:501,flight:null});stableHorse.trust=2.25;stableHorse.feeds=2;ruinRead.clear();[0,2,4].forEach(i=>ruinRead.add(i));
+  place(...[innSpawn[0],innSpawn[2]],'inn');worldSeconds=399;const before={inventory:inventoryCopy(),progress:saveProgress()};await restAtBed();const read=readRest();return {before,stored:JSON.parse(localStorage.getItem(SAVE_KEY)),valid:!!read,exact:JSON.stringify(read?.inventory)===JSON.stringify(before.inventory)&&JSON.stringify(read?.progress)===JSON.stringify(before.progress),issues:[...economyIssues]};
+ }
+ const saved={state:restState(),p:actor.position.clone(),inside:inInn,kind:interiorKind,d:view.distance,td:view.targetDistance},out={};
+ try{
+  packLedger={stacks:{},instances:[],serial:0};worldSeconds=600;
+  out.forage=[];for(const kind of ['berries','roots','mushrooms']){const n=forageNodes.find(n=>n.kind===kind);n.day=-1;place(n.x,n.z);const before=itemCount(kind),ok=gather(n);out.forage.push({kind,ok,delta:itemCount(kind)-before,repeatRefused:!gather(n)});}
+  const spot=fishingSites[0];place(spot.x,spot.z);castFish(spot);out.fish={result:finishFishing(.5),count:itemCount('fish')};
+  const fire=fires[0];place(fire.x,fire.z);fire.until=survivalNow()+300;out.cooking=[];
+  for(const r of recipes){for(const [id,n] of Object.entries(r.cost))itemSet(id,n);const id=r.label.replaceAll(' ','-'),before=itemCount(id);playerHP=1;focus=0;const ok=cookMeal(r),stored=itemCount(id)-before,hpBefore=playerHP;const ingredients=Object.fromEntries(Object.keys(r.cost).map(id=>[id,itemCount(id)]));setInventoryOpen(true);const button=[...inventoryPanel.querySelectorAll('button')].find(b=>b.textContent===r.label+' · '+itemCount(id));button?.click();out.cooking.push({id,ok,stored,ingredients,hpBefore,eaten:stored&&itemCount(id)===before,hp:playerHP,focus,expectedHP:Math.min(stats.hp,1+r.hp),expectedFocus:r.focus});}
+  place(57,5.4);gold=100;playerHP=stats.hp;focus=2;out.shop=[];for(const id of ['remedy','tonic','lantern']){const before=itemCount(id),money=gold;const ok=trade(id);out.shop.push({id,ok,added:itemCount(id)-before,paid:money-gold});}
+  const was=lanternRaised;window.dispatchEvent(new KeyboardEvent('keydown',{code:'KeyO'}));out.lantern={owned:itemCount('lantern'),toggled:lanternRaised!==was,raised:lanternRaised,duplicateRefused:!trade('lantern')};
+  out.use=[];for(const id of ['remedy','tonic','berries','roots','mushrooms','fish']){itemSet(id,2);playerHP=1;focus=0;setInventoryOpen(true);const b=[...inventoryPanel.querySelectorAll('button')].find(b=>b.textContent===itemDefinitions[id].name+' · 2');b?.click();out.use.push({id,consumed:itemCount(id)===1,hp:playerHP,focus});}
+  out.loot=[];const enemy=enemies.find(e=>!e.data.wolf);for(let n=0;n<30&&(!out.loot.length||itemCount('bead')<1);n++){if(!enemy.alive)updateGoblin(RESPAWN_SECONDS+.01,enemy);place(enemy.home.x,enemy.home.z+6);const before={gold,bead:itemCount('bead')};damageGoblin(enemy.hp,false,enemy);const drops=lootPickups.map(p=>({kind:p.kind,amount:p.amount}));for(const p of [...lootPickups]){actor.position.copy(p.mesh.position);advanceLoot(0);}out.loot.push({before,drops,after:{gold,bead:itemCount('bead')}});}
+  place(57,5.4);const bead=itemCount('bead'),coins=gold;out.sale={ok:trade('bead'),removed:bead-itemCount('bead'),paid:gold-coins};
+  const h=stableHorse;place(h.x,h.z+2.6);h.chew=0;itemSet('roots',2);const trust=h.trust;out.feed={ok:feedStableHorse(),roots:itemCount('roots'),trustBefore:trust,trustAfter:h.trust};
+  out.cameras=[];for(const d of [18,.2]){place(80,60);view.distance=d;view.targetDistance=d;setInventoryOpen(false);window.dispatchEvent(new KeyboardEvent('keydown',{code:'KeyI'}));const opened=!inventoryPanel.hidden,p=actor.position.clone();window.dispatchEvent(new KeyboardEvent('keydown',{code:'KeyD'}));simulate(movementIntent(),false,.05);window.dispatchEvent(new KeyboardEvent('keyup',{code:'KeyD'}));const moved=actor.position.distanceTo(p);const text=inventoryPanel.textContent;window.dispatchEvent(new KeyboardEvent('keydown',{code:'Escape'}));out.cameras.push({distance:d,opened,moved,closed:inventoryPanel.hidden,text});}
+  out.inventory=inventoryCopy();out.progress=saveProgress();out.issues=[...economyIssues];return out;
+ }finally{setInventoryOpen(false);restoreRest(saved.state);actor.position.copy(saved.p);inInn=saved.inside;interiorKind=saved.kind;view.distance=saved.d;view.targetDistance=saved.td;updateView(1);}
+}
+// end inventory diagnostics gua
