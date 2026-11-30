@@ -1165,7 +1165,7 @@ function tick(now){
  for(const enemy of enemies)updateGoblin(dt,enemy);
  updateCombatEnd();
  updateProjectiles(dt);
- if(!resting)advanceWorldTime(clockDelta);restPrompt.hidden=!canRest();advanceMeteors(dt);advanceDistant(dt);advanceMarsh(dt);advanceClouds(dt);advanceWildlife(dt);advanceAmbience(dt);advanceFarm(dt);advanceKeeper(dt);advanceCat(dt);advanceRoutines(dt);advanceCompany(dt);advanceTownVisits(dt);advanceEconomy(dt);advanceSurvival(dt);advanceLoot(dt);advanceRumors(dt);advanceHammer(dt);advanceTownSounds(dt);updateView(dt);updateEnemyPlates();innCutaway(performance.now()/1000);squareAtmosphere();renderer.render(scene,camera);frame=requestAnimationFrame(tick);
+ if(!resting)advanceWorldTime(clockDelta);restPrompt.hidden=!canRest();advanceMeteors(dt);advanceDistant(dt);advanceMarsh(dt);advanceClouds(dt);advanceWildlife(dt);advanceAmbience(dt);advanceFarm(dt);advanceKeeper(dt);advanceCat(dt);advanceRoutines(dt);advanceCompany(dt);advanceTownVisits(dt);advanceEconomy(dt);advanceSurvival(dt);advanceRuinAnswers(dt);advanceLoot(dt);advanceRumors(dt);advanceHammer(dt);advanceTownSounds(dt);updateView(dt);updateEnemyPlates();innCutaway(performance.now()/1000);squareAtmosphere();renderer.render(scene,camera);frame=requestAnimationFrame(tick);
 }
 updateView(0);frame=requestAnimationFrame(tick);
 // Read-only diagnostics for live verification; no simulation depends on this view.
@@ -2439,3 +2439,37 @@ export async function encounterRecoverySmoke(stage='local'){
 }
 // Read the returned canvas synchronously, before the browser presents this frame.
 export function captureFrame(){renderer.render(scene,camera);return renderer.domElement;}
+
+// Ruin attention stays session-local; the rested-life schema is untouched.
+const ruinFragments=[
+ {x:0,z:3.8,feature:'worn threshold',text:'the world was folded before the first footfall.'},
+ {x:-4.4,z:0,feature:'broken stone',text:'what the sea keeps, the sea returns.'},
+ {x:0,z:-4.4,feature:'weathered wall',text:'beneath the oldest stone, another turning.'},
+ {x:4.4,z:0,feature:'fallen rubble',text:'no tide has washed the waiting away.'},
+ {x:0,z:0,feature:'worn pillar',text:'the guardian knows your tread, and watches still.'}
+];
+const ruinRead=new Set();let ruinPulse=0,ruinHum=null,ruinAttention=0;
+function nearRuinFeature(){if(!inInn||interiorKind!=='ruin'||playerDead||resting)return null;return ruinFragments.filter(f=>Math.hypot(actor.position.x-120-f.x,actor.position.z-f.z)<2.7).sort((a,b)=>Math.hypot(actor.position.x-120-a.x,actor.position.z-a.z)-Math.hypot(actor.position.x-120-b.x,actor.position.z-b.z))[0]||null;}
+function examineRuin(){const f=nearRuinFeature();if(!f)return false;ruinRead.add(ruinFragments.indexOf(f));ruinPulse=1;log('STONE',f.text);return f.text;}
+const ruinButton=supplyButton('Examine · E',examineRuin);
+ruinButton.hidden=true;
+window.addEventListener('keydown',e=>{if(e.code==='KeyE'&&!e.repeat&&!/INPUT|TEXTAREA/.test(e.target.tagName)&&nearRuinFeature()){e.preventDefault();examineRuin();}});
+const ruinDustPositions=new Float32Array(36*3);
+for(let i=0;i<36;i++){ruinDustPositions[i*3]=Math.sin(i*2.4)*(1+i%4);ruinDustPositions[i*3+1]=.4+(i%11)*.25;ruinDustPositions[i*3+2]=Math.cos(i*2.4)*(1+i%4);}
+const ruinDustGeometry=new THREE.BufferGeometry();ruinDustGeometry.setAttribute('position',new THREE.BufferAttribute(ruinDustPositions,3));
+const ruinDust=new THREE.Points(ruinDustGeometry,new THREE.PointsMaterial({color:0xd9c7a1,size:.035,transparent:true,opacity:0,depthWrite:false}));ruinDust.raycast=()=>{};ruinRoom.add(ruinDust);
+function advanceRuinAnswers(dt){
+ const near=inInn&&interiorKind==='ruin'&&!playerDead&&!resting;
+ ruinAttention=near?Math.max(0,1-Math.hypot(actor.position.x-120,actor.position.z)/12):0;
+ ruinPulse=Math.max(0,ruinPulse-dt*.35);
+ const warmth=ruinAttention*(.08+ruinPulse*.1);
+ relicMaterial.emissiveIntensity=.12+warmth;
+ ruinDust.visible=ruinAttention>0;ruinDust.material.opacity=ruinAttention*(.18+ruinPulse*.12);
+ if(!settings.reduceMotion){ruinDust.rotation.y=Math.sin(ambientClock*.09)*.06;ruinDust.position.y=Math.sin(ambientClock*.3)*.06;}
+ const f=nearRuinFeature();ruinButton.hidden=!f;ruinButton.textContent=f?'Examine '+f.feature+' · E':'Examine · E';
+ survivalPanel.hidden=![...survivalPanel.children].some(b=>!b.hidden);
+ if(ruinAttention>0&&ambience&&!ruinHum){try{const c=ambience.context,o=c.createOscillator(),gain=c.createGain();o.type='sine';o.frequency.value=62;gain.gain.value=0;o.connect(gain);gain.connect(c.destination);o.start();ruinHum={o,gain};}catch{}}
+ if(ruinHum){const c=ambience.context;ruinHum.gain.gain.setTargetAtTime(ruinAttention*(.004+ruinPulse*.002),c.currentTime,.2);}
+}
+export function ruinAnswerReport(){return {fragments:ruinFragments.map((f,i)=>({...f,read:ruinRead.has(i)})),sessionLocal:true,prompt:ruinButton.textContent,promptVisible:!ruinButton.hidden,attention:ruinAttention,dust:ruinDust.visible,opacity:ruinDust.material.opacity,warmth:relicMaterial.emissiveIntensity,humTarget:ruinAttention*(.004+ruinPulse*.002),humRunning:ruinHum?ambience.context.state:null};}
+export function ruinAnswerSmoke(){const saved={p:actor.position.clone(),inside:inInn,kind:interiorKind,d:view.distance,td:view.targetDistance,read:[...ruinRead],pulse:ruinPulse},rows=[];try{for(const d of [18,0]){inInn=true;interiorKind='ruin';view.distance=d;view.targetDistance=d;for(const f of ruinFragments){actor.position.set(120+f.x,0,f.z);advanceRuinAnswers(0);updateView(1);const before=ruinRead.size;window.dispatchEvent(new KeyboardEvent('keydown',{code:'KeyE',bubbles:true}));rows.push({cameraDistance:d,feature:f.feature,before,after:ruinRead.size,...ruinAnswerReport()});}}inInn=false;actor.position.set(80,0,0);advanceRuinAnswers(0);return {rows,far:ruinAnswerReport(),saveVersion:SAVE_VERSION};}finally{actor.position.copy(saved.p);inInn=saved.inside;interiorKind=saved.kind;view.distance=saved.d;view.targetDistance=saved.td;ruinRead.clear();saved.read.forEach(i=>ruinRead.add(i));ruinPulse=saved.pulse;advanceRuinAnswers(0);squareAtmosphere();updateView(1);}}
