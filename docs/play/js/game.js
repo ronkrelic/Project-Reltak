@@ -558,19 +558,21 @@ function castStone(){if(character.class!=='Warrior')return false;return castSkil
 function castNewSkill(){
  if(character.class==='Warrior')return castStone();
  if(character.class==='Ranger')return castSkillShot(true);
- if(!model||playerDead||inInn||attack||attackCooldown>0||playerStagger>0||focus<1||playerHP>=stats.hp)return false;
- focus--;playerHP=Math.min(stats.hp,playerHP+2);attackCooldown=.9;updateBars();refreshAbilities();log('COMBAT','Mend restores 2 health. Focus '+focus+' of 2.');return true;
+ if(!model||playerDead||inInn||attack||attackCooldown>0||playerStagger>0)return false;
+ if(focus<1){log('COMBAT','No focus remains. Rest or drink a tonic.');return false;}
+ if(playerHP>=stats.hp){log('COMBAT','Health is already full.');return false;}
+ focus--;if(focus===0)guard=null;playerHP=Math.min(stats.hp,playerHP+2);attackCooldown=.9;updateBars();refreshAbilities();log('COMBAT','Mend restores 2 health. Focus '+focus+' of 2.');return true;
 }
 function castSkillShot(arrow){
  if(!model||playerDead||inInn||inSquare||attack||attackCooldown>0||playerStagger>0)return false;
  if(focus<1){log('COMBAT','No focus remains. Rest or drink a tonic.');return false;}
  const direction=stoneDirection(),origin=actor.position.clone().add(new THREE.Vector3(0,1.25,0));
  const target=enemies.filter(e=>e.alive).map(e=>({e,d:e.group.position.clone().sub(actor.position)})).filter(o=>{const n=Math.hypot(o.d.x,o.d.z);return n>0&&n<=STONE_RANGE&&(o.d.x*direction.x+o.d.z*direction.z)/n>=STONE_CONE;}).sort((a,b)=>a.d.lengthSq()-b.d.lengthSq())[0]?.e;
- focus--;attackCooldown=.9;refreshAbilities();dismiss();
+ focus--;if(focus===0)guard=null;attackCooldown=.9;refreshAbilities();dismiss();
  const mesh=new THREE.Mesh(arrow?new THREE.CylinderGeometry(.035,.035,.65,5):new THREE.SphereGeometry(.13,8,6),new THREE.MeshBasicMaterial({color:0xe7dbb7}));mesh.position.copy(origin);scene.add(mesh);
  const aim=target?target.group.position.clone().add(new THREE.Vector3(0,target.data.model.height*.6,0)).sub(origin).normalize():direction;
  if(arrow)mesh.quaternion.setFromUnitVectors(new THREE.Vector3(0,1,0),aim);
- const speed=arrow?24:STONE_SPEED;projectiles.push({stone:true,kind:arrow?'quick shot':'stone',damage:arrow?4:STONE_DAMAGE,speed,mesh,enemy:target,velocity:aim.multiplyScalar(speed),travel:0});
+ const speed=arrow?24:STONE_SPEED;projectiles.push({stone:true,kind:arrow?'quick shot':'stone',damage:arrow?4:STONE_DAMAGE,speed,origin:origin.clone(),mesh,enemy:target,velocity:aim.multiplyScalar(speed),travel:0});
  if(target)target.aggro=true;
  log('COMBAT',(arrow?'A quick shot':'A stone')+' flies. Focus '+focus+' of 2.');return true;
 }
@@ -579,7 +581,7 @@ function updateStone(p,dt){
  p.mesh.position.addScaledVector(p.velocity,distance/p.speed);p.travel+=distance;
  const segment=p.mesh.position.clone().sub(from),length=segment.lengthSq();
  let hit=null,best=Infinity;
- for(const e of enemies){if(!e.alive)continue;const chest=e.group.position.clone().add(new THREE.Vector3(0,e.data.model.height*.6,0)),t=length?THREE.MathUtils.clamp(chest.clone().sub(from).dot(segment)/length,0,1):0;
+ for(const e of enemies){if(!e.alive||Math.hypot(e.group.position.x-p.origin.x,e.group.position.z-p.origin.z)>STONE_RANGE)continue;const chest=e.group.position.clone().add(new THREE.Vector3(0,e.data.model.height*.6,0)),t=length?THREE.MathUtils.clamp(chest.clone().sub(from).dot(segment)/length,0,1):0;
  if(chest.distanceToSquared(from.clone().addScaledVector(segment,t))<=.75*.75&&t<best){best=t;hit=e;}}
  if(hit){hit.aggro=true;damageGoblin(p.damage,false,hit);}
  return !!hit||p.travel>=STONE_RANGE||p.mesh.position.y<=terrainHeight(p.mesh.position.x,p.mesh.position.z)||inInn;
@@ -2113,9 +2115,13 @@ export function skillSmoke(){
  return {class:character.class,rows,stoneAllowed,range,existingStarted,existingAttackType:stats.attack.type,meleeDamage:stats.damage,regenPerSecond:0,issues:[...economyIssues]};
  }finally{clear();e.group.position.copy(old.p);Object.assign(e,{hp:old.hp,alive:old.alive,aggro:old.aggro,state:old.state});restoreRest(saved.s);actor.position.copy(saved.p);actor.rotation.y=saved.rotation;inInn=saved.inside;interiorKind=saved.kind;view.yaw=saved.yaw;view.pitch=saved.pitch;view.distance=saved.d;view.targetDistance=saved.td;attack=null;attackCooldown=0;refreshAbilities();squareAtmosphere();}
 }
-export function combatSample(stage='inn',seconds=600){
+export function combatSample(stage='inn',seconds=600,options={}){
  cancelAnimationFrame(frame);const points={inn:[-43.2,-6.5,'inn'],chamber:[120,4,'ruin'],bridge:[163,-140],harbor:[550,28],'marsh approach':[550,490],'south road':[80,160],clearing:[80,320],square:[80,0],tavern:[40,2,'tavern'],forest:[-150,65]};
- const [x,z,kind]=points[stage];worldSeconds=seconds;inInn=!!kind;interiorKind=kind||'inn';actor.position.set(x,kind?0:playerGround(x,z),z);view.yaw=0;view.pitch=.3;view.distance=18;view.targetDistance=18;squareAtmosphere();updateView(1);squareAtmosphere();renderer.render(scene,camera);return {stage,seconds,calls:renderer.info.render.calls,triangles:renderer.info.render.triangles,terrainError:Math.abs(actor.position.y-(kind?0:playerGround(x,z))),shadows:renderer.shadowMap.enabled};
+ const [x,z,kind]=points[stage];worldSeconds=seconds;inInn=!!kind;interiorKind=kind||'inn';actor.position.set(x,kind?0:playerGround(x,z),z);view.yaw=0;view.pitch=.3;view.distance=18;view.targetDistance=18;squareAtmosphere();updateView(1);squareAtmosphere();
+ const pair=enemies.filter(e=>e.data.wolf),vis=pair.map(e=>e.group.visible);if(options.withoutWolves)pair.forEach(e=>e.group.visible=false);let p=null;
+ if(options.shot){attack=null;attackCooldown=0;playerStagger=0;playerDead=false;focus=2;actor.rotation.y=0;castNewSkill();p=projectiles.find(p=>p.stone);if(p)updateProjectiles(.05);}
+ renderer.render(scene,camera);const result={stage,seconds,calls:renderer.info.render.calls,triangles:renderer.info.render.triangles,terrainError:Math.abs(actor.position.y-(kind?0:playerGround(x,z))),shadows:renderer.shadowMap.enabled,withoutWolves:!!options.withoutWolves,projectile:p?{kind:p.kind,travel:p.travel,position:p.mesh.position.toArray(),visible:p.mesh.visible}:null,plates:updateEnemyPlates()};
+ pair.forEach((e,i)=>e.group.visible=vis[i]);if(p){scene.remove(p.mesh);p.mesh.geometry.dispose();p.mesh.material.dispose();projectiles.splice(projectiles.indexOf(p),1);}return result;
 }
 
 export function plateSmoke(){
@@ -2128,9 +2134,23 @@ export function plateSmoke(){
  actor.position.set(80,terrainHeight(80,160),160);enemies.forEach((a,i)=>{a.aggro=i===1;a.plateUntil=0;a.group.position.set(80,actor.position.y,160+(i===0?10:30+i));});out.mixed=enemies.map(e=>enemyPlateEligible(e,20000));out.work=updateEnemyPlates(20000);out.issues=[...economyIssues];return out;
  }finally{for(const o of old){o.e.group.position.copy(o.p);Object.assign(o.e,{hp:o.hp,alive:o.alive,aggro:o.aggro,state:o.state,plateUntil:o.until});}actor.position.copy(saved.p);inInn=saved.inside;inSquare=saved.square;interiorKind=saved.kind;squareAtmosphere();updateView(1);updateEnemyPlates();}
 }
-export function combatFeatureCost(stage='forest',seconds=600,shot=false){
- const sample=combatSample(stage,seconds),pair=enemies.filter(e=>e.data.wolf),vis=pair.map(e=>e.group.visible);pair.forEach(e=>e.group.visible=false);renderer.render(scene,camera);const withoutWolves=renderer.info.render.calls;pair.forEach((e,i)=>e.group.visible=vis[i]);
- let projectile=null;if(shot){projectile=new THREE.Mesh(new THREE.SphereGeometry(.13,8,6),new THREE.MeshBasicMaterial({color:0xe7dbb7}));projectile.position.copy(actor.position).add(new THREE.Vector3(0,1.3,-3));scene.add(projectile);renderer.render(scene,camera);}
- const withProjectile=shot?renderer.info.render.calls:sample.calls;if(projectile){scene.remove(projectile);projectile.geometry.dispose();projectile.material.dispose();}
- return {...sample,withoutWolves,wolfDelta:sample.calls-withoutWolves,withProjectile,projectileDelta:withProjectile-sample.calls,plates:updateEnemyPlates(),plateDrawDelta:0};
+
+
+export function combatRegression(stage){
+ cancelAnimationFrame(frame);const out={stage};
+ if(stage==='doors'){inInn=true;interiorKind='inn';actor.position.set(...innSpawn);const spawn=snapshot();squareEnter();const outside=snapshot();enterInterior('inn');Object.assign(out,{spawn,outside,inside:snapshot(),fade:doorVeil.style.opacity});}
+ if(stage==='reports')Object.assign(out,{terrain:terrainPlacementReport(),bridge:riverReport(),marsh:marshReport(),wildlife:wildlifeReport(),ambient:ambientReport(),town:livingTownReport(),dragon:distantSmoke(),chamber:chamberReport()});
+ if(stage==='focus guard'){inInn=false;playerDead=false;attack=null;attackCooldown=0;playerStagger=0;playerHP=stats.hp-3;focus=1;guard={ability:{cost:'focus-trigger',reduction:3},seconds:1.5};const cast=castNewSkill();const cleared=guard===null;damagePlayer(1,false);Object.assign(out,{cast,cleared,focus,hp:playerHP});guard=null;playerStagger=0;}
+ if(stage==='keys'){inInn=false;interiorKind='inn';playerDead=false;actor.position.set(80,terrainHeight(80,180),180);attack=null;attackCooldown=0;playerStagger=0;focus=2;playerHP=stats.hp-3;const before={focus,jump:jumpAirborne,lantern:lanternRaised};window.dispatchEvent(new KeyboardEvent('keydown',{code:'KeyR'}));const afterR={focus,projectiles:projectiles.filter(p=>p.stone).length,hp:playerHP};window.dispatchEvent(new KeyboardEvent('keydown',{code:'Space'}));const afterSpace={focus,jump:jumpAirborne};lanternOwned=true;window.dispatchEvent(new KeyboardEvent('keydown',{code:'KeyO'}));Object.assign(out,{before,afterR,afterSpace,afterO:{focus,lantern:lanternRaised},logBinding:'KeyL remains downloadLog; not invoked to avoid an unsolicited download'});}
+ if(stage==='night'){inInn=false;worldSeconds=1100;squareAtmosphere();const before=daylightReport();updateAurora(1);updateFireflies(1);Object.assign(out,{before,moon:{phase:moonPhase(),opacity:nightMoon.material.opacity,visible:nightSky.visible},aurora:{visible:auroraBands.visible,opacity:auroraUniforms.opacity.value},fireflies:{visible:fireflies.visible},lantern:{owned:lanternOwned,raised:lanternRaised},fallback:createAmbience(null)===null});}
+ out.issues=[...economyIssues];return out;
+}
+export async function combatSleepSmoke(){
+ cancelAnimationFrame(frame);const pair=enemies.filter(e=>e.data.wolf),e=pair[0];if(e&&!e.alive)updateGoblin(30.01,e);if(e)killGoblin(e);const deadBefore=e?!e.alive:null;const state=await survivalRestSmoke();const expected=JSON.parse(localStorage.getItem(SAVE_KEY));return {class:character.class,deadBefore,deadAfterSleep:e?!e.alive:null,respawnRule:'30 simulation seconds, not advanced by sleep; Continue rebuilds transient enemies alive',state,expected};
+}
+
+export function existingKitSmoke(){
+ cancelAnimationFrame(frame);inInn=false;inSquare=false;playerDead=false;playerStagger=0;attack=null;attackCooldown=0;focus=2;playerHP=Math.max(1,stats.hp-4);spentCombat.clear();spentCamp.clear();guard=null;quarry=false;const e=enemies[0];e.alive=true;e.hp=e.data.hp;e.group.position.copy(actor.position).add(new THREE.Vector3(0,0,1));const rows=[];
+ for(const a of kit){attack=null;attackCooldown=0;playerStagger=0;const before={focus,hp:playerHP};useAbility(a.key);const triggered={attack:!!attack,guard:!!guard,quarry,hp:playerHP,focus};if(attack){for(let i=0;i<100;i++){updateAttack(.05);updateProjectiles(.05);}attack=null;}if(guard)damagePlayer(1,false);rows.push({key:a.key,name:a.name,cost:a.cost,before,triggered,after:{focus,hp:playerHP,combat:[...spentCombat],camp:[...spentCamp]},animation:animationName});}
+ attack=null;attackCooldown=0;guard=null;return {class:character.class,rows,issues:[...economyIssues]};
 }
