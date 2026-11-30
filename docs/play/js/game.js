@@ -1902,7 +1902,7 @@ shopPanel.style.cssText=economyStyle+'position:fixed;right:18px;top:70px;z-index
 const shopKeeper=tavernFigure(0,0,0x65715b);tavernRoot.remove(shopKeeper);outdoor.add(shopKeeper);shopKeeper.position.set(57,terrainHeight(57,8),8);shopKeeper.rotation.y=Math.PI;shopKeeper.userData.facing=Math.PI;
 function shopOpen(){const hour=cycleState().t/50;return hour>=6&&hour<18;}
 function nearShop(){return !inInn&&!playerDead&&Math.hypot(actor.position.x-57,actor.position.z-5.4)<3.3;}
-function economyHUD(){renderInventory();economyStatus.textContent='Gold '+gold+' · rough bead '+holdings.beads+' · '+Object.entries(supplies).map(([k,v])=>k+' '+v).join(' · ')+(bounty.accepted?' · '+(bounty.claimed?'Complete':bounty.kills+'/5'):'');}
+function economyHUD(){renderInventory();economyStatus.textContent='Gold '+gold+(bounty.accepted?' · '+(bounty.claimed?'Complete':bounty.kills+'/5'):'');}
 function trade(kind){
  if(!nearShop()||!shopOpen())return false;
  if(kind==='lantern'){if(holdings.lantern){log('SHOP','Already owned');return false;}if(gold<15){log('SHOP','Not enough gold');return false;}goldChange(-15,'Buy lantern');holdings.lantern=true;shopPanel.querySelector('[data-trade=lantern]').disabled=true;updateCarriedLantern();return true;}
