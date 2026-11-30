@@ -1187,7 +1187,7 @@ function tick(now){
  for(const enemy of enemies)updateGoblin(dt,enemy);
  updateCombatEnd();
  updateProjectiles(dt);
- if(!resting)advanceWorldTime(clockDelta);restPrompt.hidden=!canRest();advanceMeteors(dt);advanceDistant(dt);advanceMarsh(dt);advanceClouds(dt);advanceWildlife(dt);advanceAmbience(dt);advanceFarm(dt);advanceKeeper(dt);advanceCat(dt);advanceRoutines(dt);advanceCompany(dt);advanceTownVisits(dt);advanceEconomy(dt);advanceSurvival(dt);advanceRuinAnswers(dt);advanceLoot(dt);advanceRumors(dt);advanceHammer(dt);advanceTownSounds(dt);updateView(dt);updateEnemyPlates();innCutaway(performance.now()/1000);squareAtmosphere();renderer.render(scene,camera);frame=requestAnimationFrame(tick);
+ if(!resting)advanceWorldTime(clockDelta);restPrompt.hidden=!canRest();advanceMeteors(dt);advanceDistant(dt);advanceMarsh(dt);advanceClouds(dt);advanceWildlife(dt);advanceAmbience(dt);advanceFarm(dt);advanceKeeper(dt);advanceCat(dt);advanceRoutines(dt);advanceCompany(dt);advanceTownVisits(dt);advanceEconomy(dt);advanceSurvival(dt);advanceRuinAnswers(dt);advanceStableHorse(dt);advanceLoot(dt);advanceRumors(dt);advanceHammer(dt);advanceTownSounds(dt);updateView(dt);updateEnemyPlates();innCutaway(performance.now()/1000);squareAtmosphere();renderer.render(scene,camera);frame=requestAnimationFrame(tick);
 }
 updateView(0);frame=requestAnimationFrame(tick);
 // Read-only diagnostics for live verification; no simulation depends on this view.
@@ -2600,4 +2600,50 @@ export async function markStage(distance=18,range=125){
  const samples=[];
  for(let x=oldMark.x-60;x<=oldMark.x+60;x+=12)for(let z=oldMark.z-40;z<=oldMark.z+40;z+=10){const p=new THREE.Vector3(x,terrainHeight(x,z)+.1,z),q=p.clone().project(camera);let clear=true;for(let k=1;k<120;k++){const t=k/120,v=camera.position.clone().lerp(p,t);if(v.y<terrainHeight(v.x,v.z)){clear=false;break;}}if(clear&&q.z>-1&&q.z<1&&Math.abs(q.x)<1&&Math.abs(q.y)<1)samples.push([x,z]);}
  return {...markReport(),distance,range,camera:camera.position.toArray(),visibleSurfaceSamples:samples.length,drawCalls:renderer.info.render.calls,triangles:renderer.info.render.triangles,shadows:renderer.shadowMap.enabled};
+}
+
+// Stable resident: separate rig and unsaved actor; riding belongs to a later pass.
+// The closed stable exterior is unchanged: the sheltered doorway is home.
+const stableHorse=queueAnimal({x:116,z:8.8,yaw:0,trust:0,feeds:0,calm:0,chew:0,clock:0,lastX:actor.position.x,lastZ:actor.position.z,mode:'resting'},'Horse',2.05,outdoor);
+const horseFeedButton=supplyButton('Offer a root · E',feedStableHorse);horseFeedButton.hidden=true;
+function nearStableHorse(){return !inInn&&!playerDead&&!resting&&!!stableHorse.rig&&Math.hypot(actor.position.x-stableHorse.x,actor.position.z-stableHorse.z)<3;}
+function feedStableHorse(){const a=stableHorse;if(!nearStableHorse()||supplies.roots<1||a.chew>0)return false;supplies.roots--;a.feeds++;a.trust=Math.min(4,a.trust+1);a.chew=6;economyHUD();advanceStableHorse(0);return true;}
+window.addEventListener('keydown',e=>{if(e.code==='KeyE'&&!e.repeat&&!/INPUT|TEXTAREA/.test(e.target.tagName)&&nearStableHorse()){e.preventDefault();feedStableHorse();}});
+function advanceStableHorse(dt){
+ const a=stableHorse,h=worldSeconds/50,night=h<6||h>=18,d=Math.hypot(actor.position.x-a.x,actor.position.z-a.z),speed=dt>0?Math.hypot(actor.position.x-a.lastX,actor.position.z-a.lastZ)/dt:0;
+ a.lastX=actor.position.x;a.lastZ=actor.position.z;a.clock+=dt;a.chew=Math.max(0,a.chew-dt);
+ const gentle=!inInn&&!playerDead&&!resting&&d<6&&speed<=WALK_SPEED+.1;
+ a.calm=gentle?Math.min(8,a.calm+dt):Math.max(0,a.calm-dt);
+ if(gentle)a.trust=Math.min(4,a.trust+Math.min(dt/90,Math.max(0,1-a.trust)));
+ let target=night?[116,8.8]:Math.floor(a.clock/35)%2?[114,12]:[118,13];a.mode=night?'resting':'grazing';
+ if(!night&&gentle&&a.calm>2&&(a.trust>=1||speed<.2)&&d>2.5&&Math.hypot(actor.position.x-116,actor.position.z-11)<9){
+  const reach=a.trust>=3?6:3;
+  target=[THREE.MathUtils.clamp(actor.position.x-(actor.position.x-a.x)/d*2.5,116-reach/2,116+reach/2),THREE.MathUtils.clamp(actor.position.z-(actor.position.z-a.z)/d*2.5,8.8,11+reach/2)];a.mode=a.trust>=3?'following':'approaching';
+ }
+ const beforeX=a.x,beforeZ=a.z;
+ if(a.chew<=0&&!(gentle&&d<2.5))lifeStep(a,...target,.48,dt);
+ const moving=Math.hypot(a.x-beforeX,a.z-beforeZ)>.00001;
+ if(!moving&&gentle){const angle=Math.atan2(actor.position.x-a.x,actor.position.z-a.z),delta=Math.atan2(Math.sin(angle-a.yaw),Math.cos(angle-a.yaw));a.yaw+=delta*Math.min(1,dt*.8);}
+ poseAnimal(a,settings.reduceMotion&&!moving?0:dt,moving?'walk':a.chew>0||!night&&!gentle?'graze':'idle');
+ horseFeedButton.hidden=!nearStableHorse();horseFeedButton.disabled=supplies.roots<1||a.chew>0;
+ survivalPanel.hidden=![...survivalPanel.children].some(b=>!b.hidden);
+}
+export function stableHorseReport(){const a=stableHorse;scene.updateMatrixWorld(true);const box=a.rig?new THREE.Box3().setFromObject(a.rig.body):null;return {loaded:!!a.rig,error:a.error||null,position:a.group.position.toArray(),size:box?.getSize(new THREE.Vector3()).toArray(),feetError:box?box.min.y-terrainHeight(a.x,a.z):null,mode:a.mode,animation:a.rig?.animName,animationTime:a.rig?.activeAction?.time,trust:a.trust,feeds:a.feeds,roots:supplies.roots,chew:a.chew,promptVisible:!horseFeedButton.hidden,prompt:horseFeedButton.textContent,near:nearStableHorse(),hour:worldSeconds/50,homeDistance:Math.hypot(a.x-116,a.z-8.8),independentRig:a.rig?meadowAnimals.every(b=>!b.rig||b.rig!==a.rig&&b.rig.mixer!==a.rig.mixer&&b.rig.body!==a.rig.body):null,saveVersion:SAVE_VERSION,shadows:renderer.shadowMap.enabled,issues:[...economyIssues]};}
+// Opt-in diagnostics exercise actual interaction code, never regular play.
+export async function stableHorseStage(distance=18,hour=12){
+ if(new URLSearchParams(location.search).get('smoke')!=='quest')return null;
+ await ready;cancelAnimationFrame(frame);await stableHorse.load();inInn=false;playerDead=false;resting=false;worldSeconds=hour*50;
+ actor.position.set(116,terrainHeight(116,11.4),11.4);for(let i=0;i<600;i++)advanceStableHorse(.05);
+ actor.position.set(stableHorse.x,terrainHeight(stableHorse.x,stableHorse.z+2.6),stableHorse.z+2.6);view.distance=distance;view.targetDistance=distance;view.yaw=0;view.pitch=distance>=6?.3:0;view.anchor.copy(actor.position).y+=CAMERA_HEAD_HEIGHT;
+ advanceStableHorse(0);updateView(1);squareAtmosphere();scene.updateMatrixWorld(true);camera.updateMatrixWorld(true);renderer.render(scene,camera);
+ const center=stableHorse.group.position.clone().add(new THREE.Vector3(0,1,0)).project(camera);return {...stableHorseReport(),cameraDistance:view.distance,screenCenter:center.toArray(),drawCalls:renderer.info.render.calls,playerHeight:CHARACTER_HEIGHT,stableDoorHeight:2.3};
+}
+export async function stableHorseSmoke(){
+ if(new URLSearchParams(location.search).get('smoke')!=='quest')return null;
+ const out={stages:[]};for(const hour of [12,22])for(const distance of [18,0])out.stages.push(await stableHorseStage(distance,hour));
+ worldSeconds=600;const a=stableHorse;a.trust=0;a.calm=0;a.chew=0;supplies.roots=3;actor.position.set(a.x,terrainHeight(a.x,a.z+2.6),a.z+2.6);advanceStableHorse(0);out.feeds=[];
+ for(let i=0;i<3;i++){const before=supplies.roots;window.dispatchEvent(new KeyboardEvent('keydown',{code:'KeyE',bubbles:true}));out.feeds.push({before,after:supplies.roots,trust:a.trust,doubleFeedRefused:!feedStableHorse()});for(let j=0;j<121;j++)advanceStableHorse(.05);}
+ out.emptyRefused=!feedStableHorse();actor.position.set(118,terrainHeight(118,16),16);for(let i=0;i<200;i++)advanceStableHorse(.05);out.follow=stableHorseReport();
+ let maxDistance=0;actor.position.set(80,terrainHeight(80,0),0);worldSeconds=1100;for(let i=0;i<2400;i++){advanceStableHorse(.05);maxDistance=Math.max(maxDistance,Math.hypot(a.x-116,a.z-8.8));}out.returned=stableHorseReport();out.maxHomeDistance=maxDistance;
+ out.saveContainsHorse=/stableHorse|trust|feeds/.test(JSON.stringify(restState()));return out;
 }
