@@ -1871,7 +1871,7 @@ function trade(kind){
  const hp=playerHP,fp=focus;goldChange(-price,'Buy '+kind);if(kind==='remedy')playerHP=Math.min(stats.hp,playerHP+30);else focus=Math.min(2,focus+1);updateBars();refreshAbilities();log('SHOP',kind+': HP '+hp+' -> '+playerHP+'; Focus '+fp+' -> '+focus);return true;
 }
 shopPanel.addEventListener('click',e=>{const kind=e.target.dataset.trade;if(kind==='close')shopPanel.style.display='none';else if(kind)trade(kind);});
-function economyInteract(){if(nearBoard()){keys.clear();if(document.pointerLockElement)document.exitPointerLock();boardPanel.style.display='block';advanceBounty();return;}if(nearDrink()){buyDrink();return;}if(nearShop()){if(!shopOpen()){log('SHOP','Closed · 06:00–18:00');return;}keys.clear();if(document.pointerLockElement)document.exitPointerLock();shopPanel.style.display=shopPanel.style.display==='none'?'block':'none';}}
+function economyInteract(){if(nearBoard()){keys.clear();if(document.pointerLockElement)document.exitPointerLock();boardPanel.style.display='block';readWesternNotice();advanceBounty();return;}if(nearDrink()){buyDrink();return;}if(nearShop()){if(!shopOpen()){log('SHOP','Closed · 06:00–18:00');return;}keys.clear();if(document.pointerLockElement)document.exitPointerLock();shopPanel.style.display=shopPanel.style.display==='none'?'block':'none';}}
 economyPrompt.addEventListener('click',economyInteract);window.addEventListener('keydown',e=>{if(e.code==='KeyE'&&!e.repeat&&(nearShop()||nearDrink()||nearBoard())){e.preventDefault();economyInteract();}});
 function advanceEconomy(dt){advanceBounty();drinkWarmth=Math.max(0,drinkWarmth-dt);drinkGlow.style.opacity=String(.12*drinkWarmth/2.5);shopKeeper.visible=!inInn&&shopOpen();if(!nearShop()||!shopOpen())shopPanel.style.display='none';economyPrompt.hidden=!(nearShop()||nearDrink()||nearBoard());economyPrompt.textContent=nearBoard()?'Board':nearDrink()?'Drink':shopOpen()?'Shop':'Closed · 06:00–18:00';economyHUD();}
 
@@ -2450,7 +2450,7 @@ const ruinFragments=[
 ];
 const ruinRead=new Set();let ruinPulse=0,ruinHum=null,ruinAttention=0;
 function nearRuinFeature(){if(!inInn||interiorKind!=='ruin'||playerDead||resting)return null;return ruinFragments.filter(f=>Math.hypot(actor.position.x-120-f.x,actor.position.z-f.z)<2.7).sort((a,b)=>Math.hypot(actor.position.x-120-a.x,actor.position.z-a.z)-Math.hypot(actor.position.x-120-b.x,actor.position.z-b.z))[0]||null;}
-function examineRuin(){const f=nearRuinFeature();if(!f)return false;ruinRead.add(ruinFragments.indexOf(f));ruinPulse=1;log('STONE',f.text);return f.text;}
+function examineRuin(){const f=nearRuinFeature();if(!f)return false;ruinRead.add(ruinFragments.indexOf(f));ruinPulse=1;if(f===ruinFragments[4])westernQuest.stage='asked';log('STONE',f.text);return f.text;}
 const ruinButton=supplyButton('Examine · E',examineRuin);
 ruinButton.hidden=true;
 window.addEventListener('keydown',e=>{if(e.code==='KeyE'&&!e.repeat&&!/INPUT|TEXTAREA/.test(e.target.tagName)&&nearRuinFeature()){e.preventDefault();examineRuin();}});
@@ -2473,3 +2473,27 @@ function advanceRuinAnswers(dt){
 }
 export function ruinAnswerReport(){return {fragments:ruinFragments.map((f,i)=>({...f,read:ruinRead.has(i)})),sessionLocal:true,prompt:ruinButton.textContent,promptVisible:!ruinButton.hidden,attention:ruinAttention,dust:ruinDust.visible,opacity:ruinDust.material.opacity,warmth:relicMaterial.emissiveIntensity,humTarget:ruinAttention*(.004+ruinPulse*.002),humRunning:ruinHum?ambience.context.state:null};}
 export function ruinAnswerSmoke(){const saved={p:actor.position.clone(),inside:inInn,kind:interiorKind,d:view.distance,td:view.targetDistance,read:[...ruinRead],pulse:ruinPulse},rows=[];try{for(const d of [18,0]){inInn=true;interiorKind='ruin';view.distance=d;view.targetDistance=d;for(const f of ruinFragments){actor.position.set(120+f.x,0,f.z);advanceRuinAnswers(0);updateView(1);const before=ruinRead.size;window.dispatchEvent(new KeyboardEvent('keydown',{code:'KeyE',bubbles:true}));rows.push({cameraDistance:d,feature:f.feature,before,after:ruinRead.size,...ruinAnswerReport()});}}inInn=false;actor.position.set(80,0,0);advanceRuinAnswers(0);return {rows,far:ruinAnswerReport(),saveVersion:SAVE_VERSION};}finally{actor.position.copy(saved.p);inInn=saved.inside;interiorKind=saved.kind;view.distance=saved.d;view.targetDistance=saved.td;ruinRead.clear();saved.read.forEach(i=>ruinRead.add(i));ruinPulse=saved.pulse;advanceRuinAnswers(0);squareAtmosphere();updateView(1);}}
+
+// First arc, working stage: the board and the asking. Session-only, never in restState.
+const westernQuest={stage:'unread'};
+const westernNotice='west, the ruin keeps its silence. ask the stone at its heart.';
+const westernPosting=document.createElement('p');
+westernPosting.textContent=westernNotice;westernPosting.style.cssText='font-style:italic;opacity:.72';
+boardPanel.append(westernPosting);
+function readWesternNotice(){if(westernQuest.stage==='unread')westernQuest.stage='heard';}
+export function firstQuestReport(){return {stage:westernQuest.stage,notice:westernNotice,sessionLocal:true,saveVersion:SAVE_VERSION,sightingImplemented:false};}
+export function firstQuestSmoke(){
+ const saved={p:actor.position.clone(),inside:inInn,kind:interiorKind,dead:playerDead,stage:westernQuest.stage,read:[...ruinRead],pulse:ruinPulse,panel:boardPanel.style.display,d:view.distance,td:view.targetDistance},rows=[];
+ try{
+  playerDead=false;
+  for(const distance of [18,.2]){
+   view.distance=distance;view.targetDistance=distance;updateView(1);
+   westernQuest.stage='unread';inInn=false;actor.position.set(83,terrainHeight(83,8),8);economyInteract();
+   const heard=westernQuest.stage;inInn=true;interiorKind='ruin';actor.position.set(120,0,1.8);
+   const text=examineRuin();rows.push({distance,heard,text,asked:westernQuest.stage});
+  }
+  westernQuest.stage='unread';inInn=true;interiorKind='ruin';actor.position.set(120,0,1.8);examineRuin();
+  const before=westernQuest.stage;inInn=false;actor.position.set(83,terrainHeight(83,8),8);economyInteract();
+  return {rows,outOfOrder:{before,after:westernQuest.stage},...firstQuestReport()};
+ }finally{actor.position.copy(saved.p);inInn=saved.inside;interiorKind=saved.kind;playerDead=saved.dead;westernQuest.stage=saved.stage;ruinRead.clear();saved.read.forEach(i=>ruinRead.add(i));ruinPulse=saved.pulse;boardPanel.style.display=saved.panel;view.distance=saved.d;view.targetDistance=saved.td;updateView(1);}
+}
