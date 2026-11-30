@@ -2745,7 +2745,7 @@ export async function equipmentSmoke(stage='flows'){
  for(const id of ['weapon','tunic','cap'])equipItem(packLedger.instances.find(i=>i.id===id).uid);
  out.state=equipmentReport();inInn=true;interiorKind='inn';actor.position.set(...innSpawn);worldSeconds=399;
  if(stage==='sleep'){out.sleep=await restAtBed();out.saved=JSON.parse(localStorage.getItem(SAVE_KEY));return out;}
- const storage=localStorage.getItem(SAVE_KEY);try{const legacy=restState();delete legacy.equipment;legacy.inventory={stacks:{roots:3,bead:2},instances:[],serial:0};localStorage.setItem(SAVE_KEY,JSON.stringify(legacy));const loaded=readRest();out.legacy={accepted:!!loaded,equipment:loaded?.equipment,inventory:loaded?.inventory};}finally{if(storage===null)localStorage.removeItem(SAVE_KEY);else localStorage.setItem(SAVE_KEY,storage);}
+ const storage=localStorage.getItem(SAVE_KEY);try{worldSeconds=400;focus=2;const legacy=restState();delete legacy.equipment;legacy.inventory={stacks:{roots:3,bead:2},instances:[],serial:0};localStorage.setItem(SAVE_KEY,JSON.stringify(legacy));const loaded=readRest();out.legacy={accepted:!!loaded,equipment:loaded?.equipment,inventory:loaded?.inventory};}finally{if(storage===null)localStorage.removeItem(SAVE_KEY);else localStorage.setItem(SAVE_KEY,storage);}
  out.issues=[...economyIssues];return out;
  }finally{restoreRest(saved.state);actor.position.copy(saved.p);inInn=saved.inside;interiorKind=saved.kind;view.distance=saved.d;view.targetDistance=saved.td;setEquipmentOpen(false);setInventoryOpen(false);updateView(1);}
 }
