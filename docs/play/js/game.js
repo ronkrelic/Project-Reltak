@@ -1076,7 +1076,7 @@ document.addEventListener('mousemove',event=>{
  view.pitch=THREE.MathUtils.clamp(view.pitch+event.movementY*CAMERA_LOOK_SENSITIVITY,-CAMERA_LOOK_PITCH,CAMERA_LOOK_PITCH);
 });
 window.addEventListener('keydown',event=>{
- if(event.code==='Escape'){if(!document.pointerLockElement)location.href='index.html';return;}
+ if(event.code==='Escape'){if(inventoryPanel&&!inventoryPanel.hidden){event.preventDefault();setInventoryOpen(false);return;}if(!document.pointerLockElement)location.href='index.html';return;}
  if(/^Digit[1-3]$/.test(event.code)){event.preventDefault();if(!event.repeat)useAbility(Number(event.code.slice(-1)));return;}
  if(event.code==='Space'){event.preventDefault();if(!event.repeat)startJump();return;}
  if(event.code==='KeyR'){event.preventDefault();if(!event.repeat)castNewSkill();return;}
@@ -2512,7 +2512,7 @@ function advanceRuinAnswers(dt){
  if(ruinAttention>0&&ambience&&!ruinHum){try{const c=ambience.context,o=c.createOscillator(),gain=c.createGain();o.type='sine';o.frequency.value=62;gain.gain.value=0;o.connect(gain);gain.connect(c.destination);o.start();ruinHum={o,gain};}catch{}}
  if(ruinHum){const c=ambience.context;ruinHum.gain.gain.setTargetAtTime(ruinAttention*(.004+ruinPulse*.002),c.currentTime,.2);}
 }
-export function ruinAnswerReport(){return {fragments:ruinFragments.map((f,i)=>({...f,read:ruinRead.has(i)})),sessionLocal:true,prompt:ruinButton.textContent,promptVisible:!ruinButton.hidden,attention:ruinAttention,dust:ruinDust.visible,opacity:ruinDust.material.opacity,warmth:relicMaterial.emissiveIntensity,humTarget:ruinAttention*(.004+ruinPulse*.002),humRunning:ruinHum?ambience.context.state:null};}
+export function ruinAnswerReport(){return {fragments:ruinFragments.map((f,i)=>({...f,read:ruinRead.has(i)})),sessionLocal:false,prompt:ruinButton.textContent,promptVisible:!ruinButton.hidden,attention:ruinAttention,dust:ruinDust.visible,opacity:ruinDust.material.opacity,warmth:relicMaterial.emissiveIntensity,humTarget:ruinAttention*(.004+ruinPulse*.002),humRunning:ruinHum?ambience.context.state:null};}
 export function ruinAnswerSmoke(){const saved={p:actor.position.clone(),inside:inInn,kind:interiorKind,d:view.distance,td:view.targetDistance,read:[...ruinRead],pulse:ruinPulse},rows=[];try{for(const d of [18,0]){inInn=true;interiorKind='ruin';view.distance=d;view.targetDistance=d;for(const f of ruinFragments){actor.position.set(120+f.x,0,f.z);advanceRuinAnswers(0);updateView(1);const before=ruinRead.size;window.dispatchEvent(new KeyboardEvent('keydown',{code:'KeyE',bubbles:true}));rows.push({cameraDistance:d,feature:f.feature,before,after:ruinRead.size,...ruinAnswerReport()});}}inInn=false;actor.position.set(80,0,0);advanceRuinAnswers(0);return {rows,far:ruinAnswerReport(),saveVersion:SAVE_VERSION};}finally{actor.position.copy(saved.p);inInn=saved.inside;interiorKind=saved.kind;view.distance=saved.d;view.targetDistance=saved.td;ruinRead.clear();saved.read.forEach(i=>ruinRead.add(i));ruinPulse=saved.pulse;advanceRuinAnswers(0);squareAtmosphere();updateView(1);}}
 
 // First arc, working stage: the board and the asking. Session-only, never in restState.
@@ -2684,7 +2684,7 @@ if(continuedRest)restoreRest(continuedRest);
 // Explicit opt-in inventory audit. No automatic writes or production simulation changes.
 
 export async function inventorySmoke(stage='flows'){
- await ready;cancelAnimationFrame(frame);
+ await ready;cancelAnimationFrame(frame);await stableHorse.load();
  const place=(x,z,kind='')=>{inInn=!!kind;interiorKind=kind||'inn';inSquare=false;playerDead=false;resting=false;jumpAirborne=false;jumpVelocity=0;actor.position.set(x,kind?0:playerGround(x,z),z);};
  if(stage==='sleep'){
   packLedger={stacks:{},instances:[],serial:0};Object.keys(itemDefinitions).forEach((id,i)=>itemSet(id,id==='lantern'?1:i+2));gold=43;
@@ -2704,7 +2704,7 @@ export async function inventorySmoke(stage='flows'){
   out.loot=[];const enemy=enemies.find(e=>!e.data.wolf);for(let n=0;n<30&&(!out.loot.length||itemCount('bead')<1);n++){if(!enemy.alive)updateGoblin(RESPAWN_SECONDS+.01,enemy);place(enemy.home.x,enemy.home.z+6);const before={gold,bead:itemCount('bead')};damageGoblin(enemy.hp,false,enemy);const drops=lootPickups.map(p=>({kind:p.kind,amount:p.amount}));for(const p of [...lootPickups]){actor.position.copy(p.mesh.position);advanceLoot(0);}out.loot.push({before,drops,after:{gold,bead:itemCount('bead')}});}
   place(57,5.4);const bead=itemCount('bead'),coins=gold;out.sale={ok:trade('bead'),removed:bead-itemCount('bead'),paid:gold-coins};
   const h=stableHorse;place(h.x,h.z+2.6);h.chew=0;itemSet('roots',2);const trust=h.trust;out.feed={ok:feedStableHorse(),roots:itemCount('roots'),trustBefore:trust,trustAfter:h.trust};
-  out.cameras=[];for(const d of [18,.2]){place(80,60);view.distance=d;view.targetDistance=d;setInventoryOpen(false);window.dispatchEvent(new KeyboardEvent('keydown',{code:'KeyI'}));const opened=!inventoryPanel.hidden,p=actor.position.clone();window.dispatchEvent(new KeyboardEvent('keydown',{code:'KeyD'}));simulate(movementIntent(),false,.05);window.dispatchEvent(new KeyboardEvent('keyup',{code:'KeyD'}));const moved=actor.position.distanceTo(p);const text=inventoryPanel.textContent;window.dispatchEvent(new KeyboardEvent('keydown',{code:'Escape'}));out.cameras.push({distance:d,opened,moved,closed:inventoryPanel.hidden,text});}
+  out.cameras=[];for(const d of [18,.2]){place(80,60);view.distance=d;view.targetDistance=d;setInventoryOpen(false);document.dispatchEvent(new KeyboardEvent('keydown',{code:'KeyI',bubbles:true}));const opened=!inventoryPanel.hidden,p=actor.position.clone();window.dispatchEvent(new KeyboardEvent('keydown',{code:'KeyD'}));simulate(movementIntent(),false,.05);window.dispatchEvent(new KeyboardEvent('keyup',{code:'KeyD'}));const moved=actor.position.distanceTo(p);const text=inventoryPanel.textContent;document.dispatchEvent(new KeyboardEvent('keydown',{code:'Escape',bubbles:true}));out.cameras.push({distance:d,opened,moved,closed:inventoryPanel.hidden,text});}
   out.inventory=inventoryCopy();out.progress=saveProgress();out.issues=[...economyIssues];return out;
  }finally{setInventoryOpen(false);restoreRest(saved.state);actor.position.copy(saved.p);inInn=saved.inside;interiorKind=saved.kind;view.distance=saved.d;view.targetDistance=saved.td;updateView(1);}
 }
