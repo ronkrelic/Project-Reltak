@@ -58,6 +58,9 @@ applyTheme(settings.theme);
 document.documentElement.dataset.reduceMotion=String(settings.reduceMotion);
 
 // One rested life; unavailable storage deliberately leaves the session untouched.
+let playerLevel=1,experience=0;
+const experienceAtLevel=level=>20*(level-1)*(level-1)+80*(level-1);
+const levelDamage=()=>Math.floor((playerLevel-1)/3);
 const SAVE_KEY='reltak.rest',SAVE_VERSION=3;
 function readRest(){try{const s=JSON.parse(localStorage.getItem(SAVE_KEY));
  const integer=(v,max)=>Number.isSafeInteger(v)&&v>=0&&v<=max;
@@ -76,6 +79,8 @@ function readRest(){try{const s=JSON.parse(localStorage.getItem(SAVE_KEY));
  const ids=new Set();if(s.inventory.instances.some(i=>!i||!Object.hasOwn(itemDefinitions,i.id)||itemDefinitions[i.id].stackable||!integer(i.uid,s.inventory.serial)||i.uid<1||ids.has(i.uid)||!ids.add(i.uid)))return null;
  const p=s.progress;if(!p||!integer(p.quest?.starts,Number.MAX_SAFE_INTEGER)||!integer(p.quest?.cries,Number.MAX_SAFE_INTEGER)||(p.quest.minimum!==null&&!Number.isFinite(p.quest.minimum))||!['unread','heard','asked','waiting','flying','complete'].includes(p.quest?.stage)||(!Number.isFinite(p.horse?.trust)||p.horse.trust<0||p.horse.trust>4)||!integer(p.horse?.feeds,Number.MAX_SAFE_INTEGER)||!Array.isArray(p.ruin)||p.ruin.some(i=>!integer(i,4)))return null;
  if(p.quest.stage==='flying'&&(!p.quest.flight||!['a','b'].every(k=>Array.isArray(p.quest.flight[k])&&p.quest.flight[k].length===3&&p.quest.flight[k].every(Number.isFinite))||!Number.isFinite(p.quest.flight.t)||!Number.isFinite(p.quest.flight.duration)||p.quest.flight.duration<=0))return null;
+ if(s.level===undefined&&s.experience===undefined){s.level=1;s.experience=0;}
+ if(!integer(s.level,Number.MAX_SAFE_INTEGER)||s.level<1||!integer(s.experience,Number.MAX_SAFE_INTEGER)||s.experience<experienceAtLevel(s.level)||s.experience>=experienceAtLevel(s.level+1))return null;
  if(s.equipment===undefined)s.equipment={wielded:null,body:null,head:null};
  if(!equipmentValid(s.equipment,s.inventory))return null;
  return s;
@@ -117,7 +122,7 @@ function loadCharacter(){
  }catch{return {...fallback};}
 }
 const character=continuedRest?{...continuedRest.character}:loadCharacter();
-const baseStats=CREATURES[character.class],stats={...baseStats,get hp(){return baseStats.hp+equipmentBonus('healthBonus');},get defense(){return baseStats.defense+equipmentBonus('defenseBonus');}},goblinData=CREATURES.Goblin;
+const baseStats=CREATURES[character.class],stats={...baseStats,get hp(){return baseStats.hp+2*(playerLevel-1)+equipmentBonus('healthBonus');},get defense(){return baseStats.defense+equipmentBonus('defenseBonus');}},goblinData=CREATURES.Goblin;
 log('SESSION',character.name+' the '+character.race+' '+character.class+' wakes in the inn.');
 const intro=document.getElementById('intro');
 document.getElementById('tale').textContent='The tale of '+character.name+' the '+character.race+' '+character.class+' begins.';
@@ -651,6 +656,15 @@ function chooseEnemy(){
 HUD.build(character.name,character.class);
 const helpFoot=document.getElementById('hud-help-foot');
 if(helpFoot){const row=document.createElement('div');row.className='hud-help-row';const key=document.createElement('span');key.className='hud-help-key';key.textContent='Space / R';const label=document.createElement('span');label.textContent='Jump / '+({Warrior:'stone',Ranger:'quick shot',Mage:'mend'}[character.class])+' (1 Focus)';row.append(key,label);helpFoot.before(row);}
+function progressionText(){return 'Level '+playerLevel+' · XP '+experience+' / '+experienceAtLevel(playerLevel+1);}
+function renderProgression(panel){const p=document.createElement('div');p.textContent=progressionText();p.style.marginTop='8px';panel.append(p);}
+function awardExperience(amount){
+ if(!Number.isSafeInteger(amount)||amount<=0||!Number.isSafeInteger(experience+amount))return;
+ experience+=amount;const before=playerLevel;
+ while(experience>=experienceAtLevel(playerLevel+1))playerLevel++;
+ if(playerLevel>before){playerHP=Math.min(stats.hp,playerHP+2*(playerLevel-before));log('COMBAT','Level '+playerLevel+'.');}
+ updateBars();inventoryView='';renderInventory();renderEquipment();
+}
 function updateBars(){HUD.setHealth(playerHP,stats.hp);}
 updateBars();
 const kit=ABILITIES[character.class],spentCombat=new Set(),spentCamp=new Set();
@@ -684,7 +698,7 @@ function useAbility(key){
 }
 function playerRoll(goblin){
  const goblinData=goblin.data;
- const a=attack?.ability,spec=a?.damage||stats.damage,result=resolveAttack({...stats,damage:{...spec,bonus:(spec.bonus||0)+equipmentBonus('damageBonus')}},goblinData,{advantage:attack?.advantage||false});
+ const a=attack?.ability,spec=a?.damage||stats.damage,result=resolveAttack({...stats,damage:{...spec,bonus:(spec.bonus||0)+levelDamage()+equipmentBonus('damageBonus')}},goblinData,{advantage:attack?.advantage||false});
  quarry=false;return result;
 }
 function logRoll(result){
@@ -909,7 +923,7 @@ function damageGoblin(amount,crit,goblin){
  playGoblin('hit',goblin);
 }
 function killGoblin(goblin){
- if(!goblin.alive)return;if(!goblin.data.wolf){dropGoblinLoot(goblin);bountyKill();}
+ if(!goblin.alive)return;awardExperience(goblin.data.wolf?15:20);if(!goblin.data.wolf){dropGoblinLoot(goblin);bountyKill();}
  goblin.alive=false;goblin.state='dead';goblin.deadClock=0;goblin.rootSeconds=0;
   updateCombatEnd();
  playGoblin('death',goblin);
@@ -2042,9 +2056,9 @@ export function nightVisibilitySmoke(){
 }
 
 // Commit only after the dawn and restorative state have completed, under the fade.
-function restState(){return {version:SAVE_VERSION,survival:saveSurvival(),inventory:inventoryCopy(),equipment:{...equipment},progress:saveProgress(),day:worldDawns,moon:moonPhase(),seconds:worldSeconds,position:actor.position.toArray(),hp:playerHP,focus,gold,beads:holdings.beads,lantern:{owned:holdings.lantern,raised:lanternRaised},bounty:{...bounty},character:{...character},camp:[...spentCamp],combat:[...spentCombat]};}
+function restState(){return {version:SAVE_VERSION,level:playerLevel,experience,survival:saveSurvival(),inventory:inventoryCopy(),equipment:{...equipment},progress:saveProgress(),day:worldDawns,moon:moonPhase(),seconds:worldSeconds,position:actor.position.toArray(),hp:playerHP,focus,gold,beads:holdings.beads,lantern:{owned:holdings.lantern,raised:lanternRaised},bounty:{...bounty},character:{...character},camp:[...spentCamp],combat:[...spentCombat]};}
 function writeRest(){try{localStorage.setItem(SAVE_KEY,JSON.stringify(restState()));return true;}catch{return false;}}
-function restoreRest(s){packLedger=JSON.parse(JSON.stringify(s.inventory));equipment={wielded:null,body:null,head:null,...s.equipment};restoreSurvival(s.survival);restoreProgress(s.progress);worldDawns=s.day;worldSeconds=s.seconds;playerHP=Math.min(stats.hp,s.hp);focus=s.focus;gold=s.gold;lanternRaised=s.lantern.raised;Object.assign(bounty,s.bounty);spentCamp.clear();renewCombat();inInn=true;interiorKind='inn';actor.position.set(...innSpawn);view.anchor.copy(actor.position).y+=CAMERA_HEAD_HEIGHT;shopPanel.querySelector('[data-trade=lantern]').disabled=holdings.lantern;updateBars();refreshAbilities();economyHUD();updateCarriedLantern();squareAtmosphere();updateView(0);}
+function restoreRest(s){playerLevel=s.level??1;experience=s.experience??0;packLedger=JSON.parse(JSON.stringify(s.inventory));equipment={wielded:null,body:null,head:null,...s.equipment};restoreSurvival(s.survival);restoreProgress(s.progress);worldDawns=s.day;worldSeconds=s.seconds;playerHP=Math.min(stats.hp,s.hp);focus=s.focus;gold=s.gold;lanternRaised=s.lantern.raised;Object.assign(bounty,s.bounty);spentCamp.clear();renewCombat();inInn=true;interiorKind='inn';actor.position.set(...innSpawn);view.anchor.copy(actor.position).y+=CAMERA_HEAD_HEIGHT;shopPanel.querySelector('[data-trade=lantern]').disabled=holdings.lantern;updateBars();refreshAbilities();economyHUD();updateCarriedLantern();squareAtmosphere();updateView(0);}
 
 // Quiet survival: proximity belongs to the actor, never the camera. No save interaction here.
 const FIRE_SECONDS=300;
@@ -2684,7 +2698,7 @@ function restoreProgress(p){const q=p.quest;Object.assign(westernQuest,q,{minimu
 var inventoryPanel=document.createElement('section');inventoryPanel.setAttribute('aria-label','Packs and pockets');inventoryPanel.hidden=true;inventoryPanel.style.cssText=economyStyle+'position:fixed;right:18px;top:118px;z-index:65;width:min(420px,calc(100% - 64px));max-height:65%;overflow:auto;font:inherit;font-size:13px;';document.body.append(inventoryPanel);
 const inventoryToggle=document.createElement('button');inventoryToggle.textContent='Packs and pockets · I';inventoryToggle.style.cssText=economyStyle+'position:fixed;right:18px;bottom:18px;z-index:65;font:inherit;font-size:13px';document.body.append(inventoryToggle);
 var inventoryView='';
-function renderInventory(){if(!inventoryPanel||inventoryPanel.hidden)return;const signature=JSON.stringify([packLedger,gold,equipment]);if(signature===inventoryView)return;inventoryView=signature;inventoryPanel.replaceChildren();const title=document.createElement('div');title.textContent='Packs and pockets · Gold '+gold;title.style.marginBottom='8px';inventoryPanel.append(title);const close=document.createElement('button');close.textContent='Close';close.style.cssText=economyStyle;close.onclick=()=>setInventoryOpen(false);inventoryPanel.append(close);const grid=document.createElement('div');grid.style.cssText='display:grid;grid-template-columns:repeat(auto-fit,minmax(112px,1fr));gap:8px;margin-top:8px';inventoryPanel.append(grid);const slots=[...Object.entries(packLedger.stacks).filter(([,n])=>n>0).map(([id,count])=>({id,count})),...packLedger.instances.filter(i=>!Object.values(equipment).includes(i.uid)).map(i=>({...i,count:1}))];for(const s of slots){const d=itemDefinitions[s.id],b=document.createElement(d.category==='consumable'||d.slot?'button':'div');b.textContent=d.name+' · '+s.count;b.style.cssText=economyStyle+'font:inherit;min-height:52px;overflow-wrap:anywhere;';if(d.category==='consumable')b.onclick=()=>useInventoryItem(s.id,s.uid);else if(d.slot){b.textContent=d.name+' · '+equipmentEffect(d);b.title='Equip';b.onclick=()=>equipItem(s.uid);}grid.append(b);}if(!slots.length){const empty=document.createElement('div');empty.textContent='Empty';grid.append(empty);}}
+function renderInventory(){if(!inventoryPanel||inventoryPanel.hidden)return;const signature=JSON.stringify([packLedger,gold,equipment]);if(signature===inventoryView)return;inventoryView=signature;inventoryPanel.replaceChildren();const title=document.createElement('div');title.textContent='Packs and pockets · Gold '+gold;title.style.marginBottom='8px';inventoryPanel.append(title);renderProgression(inventoryPanel);const close=document.createElement('button');close.textContent='Close';close.style.cssText=economyStyle;close.onclick=()=>setInventoryOpen(false);inventoryPanel.append(close);const grid=document.createElement('div');grid.style.cssText='display:grid;grid-template-columns:repeat(auto-fit,minmax(112px,1fr));gap:8px;margin-top:8px';inventoryPanel.append(grid);const slots=[...Object.entries(packLedger.stacks).filter(([,n])=>n>0).map(([id,count])=>({id,count})),...packLedger.instances.filter(i=>!Object.values(equipment).includes(i.uid)).map(i=>({...i,count:1}))];for(const s of slots){const d=itemDefinitions[s.id],b=document.createElement(d.category==='consumable'||d.slot?'button':'div');b.textContent=d.name+' · '+s.count;b.style.cssText=economyStyle+'font:inherit;min-height:52px;overflow-wrap:anywhere;';if(d.category==='consumable')b.onclick=()=>useInventoryItem(s.id,s.uid);else if(d.slot){b.textContent=d.name+' · '+equipmentEffect(d);b.title='Equip';b.onclick=()=>equipItem(s.uid);}grid.append(b);}if(!slots.length){const empty=document.createElement('div');empty.textContent='Empty';grid.append(empty);}}
 function setInventoryOpen(open){if(open&&equipmentPanel)equipmentPanel.hidden=true;inventoryView='';inventoryPanel.hidden=!open;if(open&&document.pointerLockElement)document.exitPointerLock();renderInventory();}
 inventoryToggle.onclick=()=>setInventoryOpen(inventoryPanel.hidden);
 window.addEventListener('keydown',e=>{if(e.code==='KeyI'){e.preventDefault();e.stopImmediatePropagation();if(!e.repeat)setInventoryOpen(inventoryPanel.hidden);}else if(e.code==='Escape'&&!inventoryPanel.hidden){e.preventDefault();e.stopImmediatePropagation();setInventoryOpen(false);}},true);
@@ -2693,7 +2707,7 @@ export function inventoryReport(){return {definitions:itemDefinitions,inventory:
 var equipmentPanel=document.createElement('section');equipmentPanel.setAttribute('aria-label','Worn and wielded');equipmentPanel.hidden=true;equipmentPanel.style.cssText=inventoryPanel.style.cssText;document.body.append(equipmentPanel);
 const equipmentToggle=document.createElement('button');equipmentToggle.textContent='Worn and wielded · C';equipmentToggle.style.cssText=inventoryToggle.style.cssText;equipmentToggle.style.bottom='58px';document.body.append(equipmentToggle);
 for(const d of Object.values(itemDefinitions).filter(d=>d.slot)){const b=document.createElement('button');b.dataset.trade=d.id;b.textContent=d.name+' · '+d.price+' · '+equipmentEffect(d);b.style.cssText=economyStyle;shopPanel.insertBefore(b,shopPanel.children[1]);}
-function renderEquipment(){if(!equipmentPanel||equipmentPanel.hidden)return;equipmentPanel.replaceChildren();const title=document.createElement('div');title.textContent='Worn and wielded';equipmentPanel.append(title);const close=document.createElement('button');close.textContent='Close';close.style.cssText=economyStyle;close.onclick=()=>setEquipmentOpen(false);equipmentPanel.append(close);for(const slot of equipmentSlots){const i=packLedger.instances.find(i=>i.uid===equipment[slot]),d=itemDefinitions[i?.id],b=document.createElement('button');b.textContent=slot+' · '+(d?d.name+' · '+equipmentEffect(d):'Empty');b.disabled=!d;b.title=d?'Unequip':'';b.style.cssText=economyStyle+'display:block;width:100%;margin-top:8px;font:inherit;';b.onclick=()=>unequipItem(slot);equipmentPanel.append(b);}}
+function renderEquipment(){if(!equipmentPanel||equipmentPanel.hidden)return;equipmentPanel.replaceChildren();const title=document.createElement('div');title.textContent='Worn and wielded';equipmentPanel.append(title);renderProgression(equipmentPanel);const close=document.createElement('button');close.textContent='Close';close.style.cssText=economyStyle;close.onclick=()=>setEquipmentOpen(false);equipmentPanel.append(close);for(const slot of equipmentSlots){const i=packLedger.instances.find(i=>i.uid===equipment[slot]),d=itemDefinitions[i?.id],b=document.createElement('button');b.textContent=slot+' · '+(d?d.name+' · '+equipmentEffect(d):'Empty');b.disabled=!d;b.title=d?'Unequip':'';b.style.cssText=economyStyle+'display:block;width:100%;margin-top:8px;font:inherit;';b.onclick=()=>unequipItem(slot);equipmentPanel.append(b);}}
 function setEquipmentOpen(open){equipmentPanel.hidden=!open;if(open){setInventoryOpen(false);if(document.pointerLockElement)document.exitPointerLock();}renderEquipment();}
 equipmentToggle.onclick=()=>setEquipmentOpen(equipmentPanel.hidden);
 window.addEventListener('keydown',e=>{if(/INPUT|TEXTAREA/.test(e.target.tagName)||e.target.isContentEditable)return;if(e.code==='KeyC'){e.preventDefault();e.stopImmediatePropagation();if(!e.repeat)setEquipmentOpen(equipmentPanel.hidden);}else if(e.code==='Escape'&&!equipmentPanel.hidden){e.preventDefault();e.stopImmediatePropagation();setEquipmentOpen(false);}},true);
@@ -2748,4 +2762,22 @@ export async function equipmentSmoke(stage='flows'){
  const storage=localStorage.getItem(SAVE_KEY);try{worldSeconds=400;focus=2;const legacy=restState();delete legacy.equipment;legacy.inventory={stacks:{roots:3,bead:2},instances:[],serial:0};localStorage.setItem(SAVE_KEY,JSON.stringify(legacy));const loaded=readRest();out.legacy={accepted:!!loaded,equipment:loaded?.equipment,inventory:loaded?.inventory};}finally{if(storage===null)localStorage.removeItem(SAVE_KEY);else localStorage.setItem(SAVE_KEY,storage);}
  out.issues=[...economyIssues];return out;
  }finally{restoreRest(saved.state);actor.position.copy(saved.p);inInn=saved.inside;interiorKind=saved.kind;view.distance=saved.d;view.targetDistance=saved.td;setEquipmentOpen(false);setInventoryOpen(false);updateView(1);}
+}
+
+// Explicit diagnostics; inert outside the existing quest smoke route. Reload after use.
+export function levelsReport(){return {level:playerLevel,experience,next:experienceAtLevel(playerLevel+1),maxHealth:stats.hp,health:playerHP,levelDamage:levelDamage(),equipmentDamage:equipmentBonus('damageBonus'),text:progressionText()};}
+export async function levelsSmoke(stage='flows'){
+ if(new URLSearchParams(location.search).get('smoke')!=='quest')return null;
+ await ready;cancelAnimationFrame(frame);const saved=restState(),position=actor.position.clone(),inside=inInn,kind=interiorKind,oldStorage=localStorage.getItem(SAVE_KEY),out={};
+ try{
+ playerLevel=1;experience=0;playerDead=false;resting=false;playerHP=stats.hp;out.before=levelsReport();
+ out.kills=[];for(const wolf of [true,false]){const e=enemies.find(e=>!!e.data.wolf===wolf),state={alive:e.alive,hp:e.hp};e.alive=true;const before=experience;killGoblin(e);killGoblin(e);out.kills.push({wolf,xp:experience-before,duplicatePrevented:experience-before===(wolf?15:20)});e.alive=state.alive;e.hp=state.hp;}
+ awardExperience(64);out.below=levelsReport();awardExperience(1);out.first=levelsReport();awardExperience(140);out.second=levelsReport();awardExperience(180);out.third=levelsReport();
+ const id=itemAdd('weapon');const weapon=packLedger.instances.find(i=>i.id==='weapon');equipItem(weapon.uid);const e=enemies.find(e=>!e.data.wolf),random=Math.random;attack=null;try{Math.random=()=>.5;const worn=playerRoll(e);unequipItem('wielded');const bare=playerRoll(e);out.weapon={worn:worn.damage,bare:bare.damage,difference:worn.damage-bare.damage};}finally{Math.random=random;}equipItem(weapon.uid);
+ setInventoryOpen(true);out.inventory=inventoryPanel.textContent;setEquipmentOpen(true);out.equipment=equipmentPanel.textContent;
+ inInn=true;interiorKind='inn';actor.position.set(...innSpawn);worldSeconds=399;
+ if(stage==='sleep'){out.sleep=await restAtBed();out.saved=JSON.parse(localStorage.getItem(SAVE_KEY));return out;}
+ const legacy=restState();delete legacy.level;delete legacy.experience;legacy.focus=2;legacy.seconds=400;localStorage.setItem(SAVE_KEY,JSON.stringify(legacy));const read=readRest();if(read)restoreRest(read);out.legacy={accepted:!!read,level:playerLevel,experience,inventory:JSON.stringify(read?.inventory)===JSON.stringify(legacy.inventory),equipment:JSON.stringify(read?.equipment)===JSON.stringify(legacy.equipment)};
+ out.issues=[...economyIssues];return out;
+ }finally{if(stage!=='sleep'){if(oldStorage===null)localStorage.removeItem(SAVE_KEY);else localStorage.setItem(SAVE_KEY,oldStorage);}restoreRest(saved);actor.position.copy(position);inInn=inside;interiorKind=kind;setEquipmentOpen(false);setInventoryOpen(false);}
 }
