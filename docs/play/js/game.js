@@ -2502,10 +2502,10 @@ export function firstQuestSmoke(){
 }
 
 // A world-space answer. It waits for a clear northern sightline rather than steering the camera.
-function westernPath(){const a=perchShape.position.clone(),b=a.clone().add(new THREE.Vector3(360,150,0));return {a,b};}
+function westernPath(){const a=perchShape.position.clone(),b=a.clone().add(new THREE.Vector3(240,50,0));return {a,b};}
 function westernVisible(p){
  const q=p.clone().project(camera);
- if(q.z<=-1||q.z>=1||Math.abs(q.x)>.78||Math.abs(q.y)>.72||camera.position.distanceTo(p)>scene.fog.far-80)return false;
+ if(q.z<=-1||q.z>=1||Math.abs(q.x)>.78||Math.abs(q.y)>.9||camera.position.distanceTo(p)>scene.fog.far-80)return false;
  for(let i=1;i<80;i++){const t=i/80,x=THREE.MathUtils.lerp(camera.position.x,p.x,t),z=THREE.MathUtils.lerp(camera.position.z,p.z,t),y=THREE.MathUtils.lerp(camera.position.y,p.y,t);if(y<terrainHeight(x,z)+3)return false;}
  return true;
 }
@@ -2526,7 +2526,7 @@ function advanceWesternSighting(dt){
   if(distantCall())q.cries++;
  }
  const f=q.flight;f.t+=dt;perchShape.visible=false;
- skyShape.position.lerpVectors(f.a,f.b,Math.min(1,f.t/f.duration));skyShape.rotation.y=Math.atan2(f.b.x-f.a.x,f.b.z-f.a.z);
+ skyShape.position.lerpVectors(f.a,f.b,Math.min(1,f.t/f.duration));skyShape.rotation.y=Math.atan2(f.a.x-f.b.x,f.a.z-f.b.z);
  const clearance=actor.position.distanceTo(skyShape.position)-40;q.minimum=Math.min(q.minimum,clearance);
  skyShape.visible=clearance>460;
  if(clearance<=460||f.t>=f.duration)finishWesternSighting();
@@ -2543,6 +2543,8 @@ if(new URLSearchParams(location.search).get('smoke')==='quest'){
    else if(command==='bounty')result=bountySmoke();
    else if(command==='rain')result=await rainShoreSmoke();
    else if(command==='survival')result=await survivalSmoke();
+   else if(command==='expedition')result=expeditionSmoke();
+   else if(command==='environment')result=environmentSmoke();
    else if(command==='wolf')result=wolfSmoke();
    else if(command==='goblins')result=gameplaySmoke();
    else if(command==='continue')result=survivalInitialRest();
@@ -2554,7 +2556,7 @@ if(new URLSearchParams(location.search).get('smoke')==='quest'){
     const heard=westernQuest.stage;enterInterior('ruin');actor.position.set(120,0,1.8);examineRuin();const asked=westernQuest.stage;
     squareEnter();squareAtmosphere();
     const {a,b}=westernPath(),mid=a.clone().lerp(b,.5),dir=mid.clone().sub(actor.position.clone().add(new THREE.Vector3(0,CAMERA_HEAD_HEIGHT,0))).normalize();
-    view.yaw=Math.atan2(-dir.x,-dir.z);view.pitch=-Math.asin(dir.y);updateView(1);camera.updateMatrixWorld(true);
+    view.yaw=Math.atan2(-dir.x,-dir.z);view.pitch=view.distance>=CAMERA_DEFAULT_DISTANCE?0:-Math.asin(dir.y);updateView(1);camera.updateMatrixWorld(true);
     const projected=[a,mid,b].map(p=>({point:p.toArray(),screen:p.clone().project(camera).toArray(),clear:westernVisible(p)}));
     advanceDistant(.01);squareAtmosphere();renderer.render(scene,camera);
     result={heard,asked,projected,camera:{distance:view.distance,pitch:view.pitch,yaw:view.yaw},...firstQuestReport(),issues:[...economyIssues]};
