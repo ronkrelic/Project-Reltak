@@ -2175,7 +2175,7 @@ function ringHandBell(){
  log('TOWN','the bell carries over the roofs. a few faces lift toward the chapel.');return true;
 }
 const courier=tavernFigure(80,100,0x78664e);outdoor.add(courier);courier.visible=false;
-const courierRoad=[[80,100],[80,19],[80,11],[87,11]];
+const courierRoad=[[80,100],[80,19],[80,11],[84,12]];
 const courierVisit={day:-1,planned:false,arrival:0,leave:0,phase:'away',leg:1,sold:false,news:0};
 const roadNews=['the southern road is dry again. wagons are moving before dawn.','there is fresh bread at the crossroads, if the ovens hold.','a bridge farther down the road needs new planks. mind your footing.','travelers heard wolves beyond the fields. best keep to the road.','the harvest carts are running light this week. nothing to fret over yet.'];
 const visitPrompt=document.createElement('button'),courierPanel=document.createElement('section');
@@ -2197,7 +2197,7 @@ function advanceTownVisits(dt){
  if(v.day!==worldDawns&&v.phase==='away'){v.day=worldDawns;v.planned=Math.random()<.4;v.arrival=450+Math.random()*100;v.leave=v.arrival+140+Math.random()*50;v.sold=false;v.news=Math.floor(Math.random()*roadNews.length);}
  if(v.phase==='away'&&v.planned&&worldSeconds>=v.arrival&&worldSeconds<v.leave){v.planned=false;v.phase='arriving';v.leg=1;courier.position.set(80,terrainHeight(80,100),100);townVisitStats.arrivals++;}
  if(v.phase!=='away'&&(worldSeconds>=v.leave||v.day!==worldDawns)){v.phase='leaving';v.leg=Math.min(v.leg,courierRoad.length-2);}
- if(v.phase==='arriving'&&routineMove(courier,courierRoad[v.leg],dt,1.8)){if(v.leg<courierRoad.length-1)v.leg++;else v.phase='lingering';}
+ if(v.phase==='arriving'&&routineMove(courier,courierRoad[v.leg],dt,1.8)){if(v.leg<courierRoad.length-1)v.leg++;else{v.phase='lingering';v.leave=worldSeconds+50+Math.random()*50;}}
  else if(v.phase==='leaving'&&routineMove(courier,courierRoad[v.leg],dt,1.8)){if(v.leg>0)v.leg--;else{v.phase='away';townVisitStats.departures++;}}
  courier.visible=!inInn&&v.phase!=='away';
  if(!nearCourier()&&courierPanel.style.display!=='none')courierPanel.style.display='none';
