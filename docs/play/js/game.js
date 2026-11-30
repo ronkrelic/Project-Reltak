@@ -1121,7 +1121,7 @@ function tick(now){
  simulate(movementIntent(),keys.has('ShiftLeft')||keys.has('ShiftRight'),dt);
  for(const enemy of enemies)updateGoblin(dt,enemy);
  updateProjectiles(dt);
- if(!resting)advanceWorldTime(clockDelta);restPrompt.hidden=!canRest();advanceMeteors(dt);advanceDistant(dt);advanceMarsh(dt);advanceClouds(dt);advanceWildlife(dt);advanceAmbience(dt);advanceFarm(dt);advanceKeeper(dt);advanceCat(dt);advanceRoutines(dt);advanceCompany(dt);advanceEconomy(dt);advanceSurvival(dt);advanceLoot(dt);advanceRumors(dt);advanceHammer(dt);advanceTownSounds(dt);updateView(dt);updateEnemyPlates();innCutaway(performance.now()/1000);squareAtmosphere();renderer.render(scene,camera);frame=requestAnimationFrame(tick);
+ if(!resting)advanceWorldTime(clockDelta);restPrompt.hidden=!canRest();advanceMeteors(dt);advanceDistant(dt);advanceMarsh(dt);advanceClouds(dt);advanceWildlife(dt);advanceAmbience(dt);advanceFarm(dt);advanceKeeper(dt);advanceCat(dt);advanceRoutines(dt);advanceCompany(dt);advanceTownVisits(dt);advanceEconomy(dt);advanceSurvival(dt);advanceLoot(dt);advanceRumors(dt);advanceHammer(dt);advanceTownSounds(dt);updateView(dt);updateEnemyPlates();innCutaway(performance.now()/1000);squareAtmosphere();renderer.render(scene,camera);frame=requestAnimationFrame(tick);
 }
 updateView(0);frame=requestAnimationFrame(tick);
 // Read-only diagnostics for live verification; no simulation depends on this view.
@@ -1726,6 +1726,7 @@ export function cycleRegressionSmoke(){
 }
 
 // Quiet company behind the counter, including through the night.
+const bellListeners=new Map();
 const townsfolk=[];
 function tavernFigure(x,z,color,seated=false){
  const g=new THREE.Group(),cloth=new THREE.MeshStandardMaterial({color,roughness:1}),skin=new THREE.MeshStandardMaterial({color:0xb58c6a,roughness:1});
@@ -1736,7 +1737,7 @@ function tavernFigure(x,z,color,seated=false){
  g.position.set(x,0,z);g.userData.nonTarget=true;tavernRoot.add(g);townsfolk.push(g);return g;
 }
 const innkeeper=tavernFigure(-3.9,-4.65,0x75614c);
-function advanceCompany(dt){for(let i=0;i<townsfolk.length;i++){const g=townsfolk[i];g.scale.y=1+.009*Math.sin(ambientClock*1.3+i);g.rotation.y=(g.userData.facing||0)+.025*Math.sin(ambientClock*.37+i);}}
+function advanceCompany(dt){for(let i=0;i<townsfolk.length;i++){const g=townsfolk[i];g.scale.y=1+.009*Math.sin(ambientClock*1.3+i);if(!bellListeners.has(g))g.rotation.y=(g.userData.facing||0)+.025*Math.sin(ambientClock*.37+i);}}
 
 const patrons=[tavernFigure(-3,-1.1,0x615343,true),tavernFigure(-3,4.6,0x675b68,true),tavernFigure(1,-3.5,0x4c6862,true),tavernFigure(-4.7,2.2,0x80654e)];
 const rumors=['something broad moved along the northern ridge. might have been cloud.','those lights in the marsh never seem to hurry.','my uncle heard breathing under the old ruin. he had been drinking.','they say the chamber keeps what is left there. i would not try it.','on clear evenings the islands look closer than they should.','the lighthouse was lost in fog before the rain came.','some nights the hills sound hollow.','a shepherd swears the ridge has wings. nobody else saw it.'];
@@ -1837,7 +1838,8 @@ function advanceLoot(dt){
 let drinkWarmth=0;
 const drinkGlow=document.createElement('div');drinkGlow.setAttribute('aria-hidden','true');drinkGlow.style.cssText='position:fixed;inset:0;z-index:40;pointer-events:none;background:#d69b57;mix-blend-mode:soft-light;opacity:0';document.body.append(drinkGlow);
 function nearDrink(){return !playerDead&&inInn&&interiorKind==='tavern'&&Math.hypot(actor.position.x-36.1,actor.position.z+3.5)<2.4;}
-function buyDrink(){if(!nearDrink())return false;if(gold<3){log('DRINK','Not enough gold');return false;}const before=playerHP;goldChange(-3,'Drink');playerHP=Math.min(stats.hp,playerHP+3);updateBars();drinkWarmth=2.5;drinkGlow.style.opacity='.12';log('DRINK','HP '+before+' -> '+playerHP+'; warmth 2.5 seconds');return true;}
+function warmMeal(){const before=playerHP;playerHP=Math.min(stats.hp,playerHP+3);updateBars();drinkWarmth=2.5;drinkGlow.style.opacity='.12';log('DRINK','HP '+before+' -> '+playerHP+'; warmth 2.5 seconds');}
+function buyDrink(){if(!nearDrink())return false;if(gold<3){log('DRINK','Not enough gold');return false;}goldChange(-3,'Drink');warmMeal();return true;}
 export function economyReport(){return {gold,roughBeads,hp:playerHP,maxHP:stats.hp,focus,shopOpen:shopOpen(),hour:cycleState().t/50,nearShop:nearShop(),nearDrink:nearDrink(),warmth:drinkWarmth,warmOpacity:drinkGlow.style.opacity,hud:economyStatus.textContent,pickups:lootPickups.map(p=>({id:p.id,kind:p.kind,amount:p.amount,age:p.age,opacity:p.mesh.material.opacity,position:p.mesh.position.toArray()})),ledger:[...economyLedger]};}
 // Diagnostic simulation uses the same death, respawn, movement, pickup and purchase paths.
 // It deliberately changes session state; reload after running the smoke suite.
@@ -2020,7 +2022,7 @@ advanceFarm(0);
 
 // Public company uses hand-laid outdoor waypoints, never the player's door transition.
 const routinePeople=[innkeeper,...patrons].map((g,i)=>({g,home:g.position.clone(),pose:g.children.map(c=>({p:c.position.clone(),s:c.scale.clone()})),outside:false,leg:0,returning:false,start:i?7:11,end:i?17:13,route:i?[[80,-10],[80,0],[80,11],[80,17],[80+(i-2)*4,17],[80+(i-2)*4,30]]:[[80,-10],[80,0],[80,-10],[96,-10],[98,-16]]}));
-function routineMove(g,target,dt,speed=.65){const p=g.position,dx=target[0]-p.x,dz=target[1]-p.z,d=Math.hypot(dx,dz);if(d>.04){const step=Math.min(d,speed*dt),x=p.x+dx/d*step,z=p.z+dz/d*step;
+function routineMove(g,target,dt,speed=.65){if(bellListeners.has(g))return false;const p=g.position,dx=target[0]-p.x,dz=target[1]-p.z,d=Math.hypot(dx,dz);if(d>.04){const step=Math.min(d,speed*dt),x=p.x+dx/d*step,z=p.z+dz/d*step;
  const blocked=squareSolids.some(b=>Math.abs(x-80-b.x)<b.w/2+.25&&Math.abs(z-b.z)<b.d/2+.25);
  if(blocked)return false;p.x=x;p.z=z;g.userData.facing=Math.atan2(dx,dz);p.y=terrainHeight(x,z);}return d<.1;}
 function advanceRoutines(dt){const h=worldSeconds/50;
@@ -2153,4 +2155,65 @@ export function existingKitSmoke(){
  cancelAnimationFrame(frame);inInn=false;inSquare=false;playerDead=false;playerStagger=0;attack=null;attackCooldown=0;focus=2;playerHP=Math.max(1,stats.hp-4);spentCombat.clear();spentCamp.clear();guard=null;quarry=false;const e=enemies[0];e.alive=true;e.hp=e.data.hp;e.group.position.copy(actor.position).add(new THREE.Vector3(0,0,1));const rows=[];
  for(const a of kit){attack=null;attackCooldown=0;playerStagger=0;const before={focus,hp:playerHP};useAbility(a.key);const triggered={attack:!!attack,guard:!!guard,quarry,hp:playerHP,focus};if(attack){for(let i=0;i<100;i++){updateAttack(.05);updateProjectiles(.05);}attack=null;}if(guard)damagePlayer(1,false);rows.push({key:a.key,name:a.name,cost:a.cost,before,triggered,after:{focus,hp:playerHP,combat:[...spentCombat],camp:[...spentCamp]},animation:animationName});}
  attack=null;attackCooldown=0;guard=null;return {class:character.class,rows,issues:[...economyIssues]};
+}
+
+// Hand-rung chapel bell and one transient, peaceful road visitor.
+const bellPoint=new THREE.Vector3();
+let handBellCooldown=0;
+const townVisitStats={handRings:0,handSounds:0,reactions:0,arrivals:0,departures:0,purchases:0,news:[]};
+const bellMetal=new THREE.MeshStandardMaterial({color:0x927653,roughness:.65});
+const handBell=new THREE.Mesh(new THREE.CylinderGeometry(.18,.36,.42,8,1,true),bellMetal);
+handBell.position.set(80,terrainHeight(80,-34)+3.1,-28.5);handBell.raycast=()=>{};outdoor.add(handBell);
+const bellRope=new THREE.Mesh(new THREE.CylinderGeometry(.022,.022,2,5),new THREE.MeshStandardMaterial({color:0x8c795b,roughness:1}));
+bellRope.position.set(80,handBell.position.y-1.2,-28.5);bellRope.raycast=()=>{};outdoor.add(bellRope);
+function nearHandBell(){return !inInn&&!playerDead&&!resting&&Math.hypot(actor.position.x-80,actor.position.z+27.5)<2.4;}
+function ringHandBell(){
+ if(!nearHandBell()||handBellCooldown>0)return false;handBellCooldown=4;townVisitStats.handRings++;
+ if(townTone(ambience?.context,330,.065*townFalloff(80,-34,190)*(1-.55*chapelQuiet(actor.position.x,actor.position.z)),4,true)){townSoundStats.bell++;townVisitStats.handSounds++;}
+ for(const g of townsfolk){if(!g.visible)continue;const p=g.getWorldPosition(new THREE.Vector3());if(Math.hypot(p.x-80,p.z+34)>60)continue;
+ bellListeners.set(g,{left:1.6,yaw:g.rotation.y});g.rotation.y=Math.atan2(80-p.x,-34-p.z);townVisitStats.reactions++;}
+ log('TOWN','the bell carries over the roofs. a few faces lift toward the chapel.');return true;
+}
+const courier=tavernFigure(80,100,0x78664e);outdoor.add(courier);courier.visible=false;
+const courierRoad=[[80,100],[80,19],[80,11],[87,11]];
+const courierVisit={day:-1,planned:false,arrival:0,leave:0,phase:'away',leg:1,sold:false,news:0};
+const roadNews=['the southern road is dry again. wagons are moving before dawn.','there is fresh bread at the crossroads, if the ovens hold.','a bridge farther down the road needs new planks. mind your footing.','travelers heard wolves beyond the fields. best keep to the road.','the harvest carts are running light this week. nothing to fret over yet.'];
+const visitPrompt=document.createElement('button'),courierPanel=document.createElement('section');
+visitPrompt.hidden=true;visitPrompt.style.cssText=economyStyle+'position:fixed;bottom:27%;left:50%;transform:translateX(-50%);z-index:51';document.body.append(visitPrompt);
+courierPanel.style.cssText=economyStyle+'position:fixed;right:18px;top:70px;z-index:61;display:none;max-width:320px';courierPanel.setAttribute('aria-label','courier');
+courierPanel.innerHTML='<p aria-live="polite"></p><button data-road="meal">road meal · 3 gold · +3 hp</button> <button data-road="close">close</button>';
+for(const b of courierPanel.querySelectorAll('button'))b.style.cssText=economyStyle;document.body.append(courierPanel);
+function nearCourier(){return !inInn&&!playerDead&&!resting&&courierVisit.phase==='lingering'&&Math.hypot(actor.position.x-courier.position.x,actor.position.z-courier.position.z)<2.8;}
+function hearCourier(){if(!nearCourier())return false;const text=roadNews[courierVisit.news];townVisitStats.news.push(text);log('ROAD',text);courierPanel.querySelector('p').textContent=text;const b=courierPanel.querySelector('[data-road=meal]');b.disabled=courierVisit.sold;b.textContent=courierVisit.sold?'meal sold':'road meal · 3 gold · +3 hp';keys.clear();if(document.pointerLockElement)document.exitPointerLock();courierPanel.style.display='block';return text;}
+function buyRoadMeal(){if(!nearCourier()||courierVisit.sold)return false;if(gold<3){log('ROAD','not enough gold');return false;}goldChange(-3,'road meal');warmMeal();courierVisit.sold=true;townVisitStats.purchases++;const b=courierPanel.querySelector('[data-road=meal]');b.disabled=true;b.textContent='meal sold';return true;}
+courierPanel.addEventListener('click',e=>{if(e.target.dataset.road==='meal')buyRoadMeal();if(e.target.dataset.road==='close')courierPanel.style.display='none';});
+function townVisitInteract(){if(nearHandBell())ringHandBell();else if(nearCourier())hearCourier();}
+visitPrompt.addEventListener('click',townVisitInteract);
+window.addEventListener('keydown',e=>{if(e.code==='KeyE'&&!e.repeat&&(nearHandBell()||nearCourier())){e.preventDefault();townVisitInteract();}if(e.code==='Escape')courierPanel.style.display='none';});
+function advanceTownVisits(dt){
+ handBellCooldown=Math.max(0,handBellCooldown-dt);
+ for(const [g,r] of bellListeners){r.left-=dt;if(r.left<=0){g.rotation.y=r.yaw;bellListeners.delete(g);}else{const p=g.getWorldPosition(bellPoint);g.rotation.y=Math.atan2(80-p.x,-34-p.z);}}
+ const v=courierVisit;
+ if(v.day!==worldDawns&&v.phase==='away'){v.day=worldDawns;v.planned=Math.random()<.4;v.arrival=450+Math.random()*100;v.leave=v.arrival+140+Math.random()*50;v.sold=false;v.news=Math.floor(Math.random()*roadNews.length);}
+ if(v.phase==='away'&&v.planned&&worldSeconds>=v.arrival&&worldSeconds<v.leave){v.planned=false;v.phase='arriving';v.leg=1;courier.position.set(80,terrainHeight(80,100),100);townVisitStats.arrivals++;}
+ if(v.phase!=='away'&&(worldSeconds>=v.leave||v.day!==worldDawns)){v.phase='leaving';v.leg=Math.min(v.leg,courierRoad.length-2);}
+ if(v.phase==='arriving'&&routineMove(courier,courierRoad[v.leg],dt,1.8)){if(v.leg<courierRoad.length-1)v.leg++;else v.phase='lingering';}
+ else if(v.phase==='leaving'&&routineMove(courier,courierRoad[v.leg],dt,1.8)){if(v.leg>0)v.leg--;else{v.phase='away';townVisitStats.departures++;}}
+ courier.visible=!inInn&&v.phase!=='away';
+ if(!nearCourier()&&courierPanel.style.display!=='none')courierPanel.style.display='none';
+ const text=nearHandBell()?(handBellCooldown>0?'bell settling':'ring bell · E'):nearCourier()?'courier · E':'';
+ if(visitPrompt.hidden!==!text)visitPrompt.hidden=!text;if(visitPrompt.textContent!==text)visitPrompt.textContent=text;
+}
+export function townVisitReport(){return {bellCooldown:handBellCooldown,listeners:bellListeners.size,courier:{...courierVisit,position:courier.position.toArray(),nonTarget:courier.userData.nonTarget},stats:JSON.parse(JSON.stringify(townVisitStats))};}
+export function townVisitSmoke(){
+ const saved={p:actor.position.clone(),inside:inInn,kind:interiorKind,t:worldSeconds,d:worldDawns,gold,hp:playerHP,dead:playerDead,visit:{...courierVisit},cp:courier.position.clone(),cool:handBellCooldown,fp:focus};const out={};
+ try{inInn=false;playerDead=false;worldSeconds=500;actor.position.set(80,terrainHeight(80,-27.5),-27.5);handBellCooldown=0;
+ const p=shopKeeper.position.clone();out.bell={accepted:ringHandBell(),spam:ringHandBell(),sounds:townVisitStats.handSounds,listeners:bellListeners.size};
+ advanceRoutines(.1);advanceCompany(.1);advanceTownVisits(.1);out.bell.paused=shopKeeper.position.distanceTo(p)===0;out.bell.facing=shopKeeper.rotation.y;advanceTownVisits(1.6);out.bell.resumed=bellListeners.size===0;
+ Object.assign(courierVisit,{day:worldDawns,planned:true,arrival:500,leave:700,phase:'away',sold:false,news:0});advanceTownVisits(0);out.arrival=townVisitReport();
+ for(let i=0;i<150&&courierVisit.phase==='arriving';i++)advanceTownVisits(.5);out.atSquare=townVisitReport();actor.position.copy(courier.position);gold=10;playerHP=Math.max(1,stats.hp-5);const hp=playerHP;out.news=hearCourier();out.purchase={accepted:buyRoadMeal(),gold,hpBefore:hp,hpAfter:playerHP,repeat:buyRoadMeal()};
+ worldSeconds=701;for(let i=0;i<150&&courierVisit.phase!=='away';i++)advanceTownVisits(.5);out.departure=townVisitReport();out.clock=[];actor.position.set(80,0,0);
+ for(const at of [300,600,900]){bellPrevious=at-1;worldSeconds=at;const n=townSoundStats.bell;advanceTownSounds(1);out.clock.push({at,fired:townSoundStats.bell-n});}
+ out.save={key:SAVE_KEY,version:SAVE_VERSION,existingValid:!!readRest(),courierPersisted:'courier' in restState()};return out;
+ }finally{actor.position.copy(saved.p);inInn=saved.inside;interiorKind=saved.kind;worldSeconds=saved.t;worldDawns=saved.d;gold=saved.gold;playerHP=saved.hp;playerDead=saved.dead;focus=saved.fp;Object.assign(courierVisit,saved.visit);courier.position.copy(saved.cp);handBellCooldown=saved.cool;bellListeners.clear();bellPrevious=null;courierPanel.style.display='none';updateBars();advanceTownVisits(0);squareAtmosphere();}
 }
